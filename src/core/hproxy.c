@@ -1,6 +1,7 @@
 #include "core/hproxy.h"
 #include "core/convstat.h"
 #include "core/net.h"
+#include "core/rdpar.h"
 #include "core/sbdts.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
@@ -134,7 +135,7 @@ static int on_body(const unsigned char *p, size_t n, void *ud) {
 #define RING (4 << 20)
 #define RING_BIG (16 << 20)
 #define RING_HUGE (48 << 20)
-#define NPAR 2
+#define NPAR 2 /* the connections a file starts on; a heavy file may add more, up to RP_MAX (core/rdpar.h) */
 #define WANT_MIN (2 << 20)
 #define WANT_MAX (8 << 20)
 /* a file at this rate or more (a UHD remux) is "heavy": it reads ahead on a thread of its own; every other file reads
@@ -151,7 +152,7 @@ static double mono_s(void);
 typedef struct {
   char url[4096];
   char cdn[4096]; /* the link's final address, once followed ("" until then, and after it stopped answering) */
-  NetRange *net, *more[NPAR - 1];
+  NetRange *net, *more[RP_MAX - 1];
   long long size;
   unsigned char *ring;
   long long start;
@@ -171,6 +172,7 @@ typedef struct {
   pthread_mutex_t lk;
   pthread_cond_t cv;
   int heavy, pf, pfFail, pfQuit;
+  double needMbps; /* a heavy file's own rate (size over length): what its reading is measured against */
   long long lastPos; /* where the demuxer last read up to */
   volatile int *dead; /* the conversion was stopped: the thread ends */
   void (*pfRef)(void *), (*pfUnref)(void *); /* the thread holds the conversion while it runs */
@@ -291,7 +293,24 @@ static void rd_drop(Reader *r, const char *why) { /* the final address stopped a
     SDL_Delay(1000); /* not more than about one ask a few seconds, whatever fails */
   r->lastResolve = mono_s();
 }
-static void rd_stats(Reader *r, double bytes, double secs) { /* every 40 rounds: speed and connections opened */
+/* A round read ahead for a heavy file came in slower than the file plays while the demuxer was running short of film:
+   one more connection for the next round (core/rdpar.h). The read-ahead thread's, with lk held */
+static void rd_more_par(Reader *r, double bytes, double secs, double ahead) {
+  /* ahead: what the demuxer had in hand when the round began, seen under lk just before it (not worked out afterwards:
+     with an empty ring the demuxer cannot have read at the file's rate while the round ran) */
+  if (ahead < 0)
+    ahead = 0;
+  int np = rp_next(r->par, bytes, secs, r->needMbps, ahead, (double)r->grow * r->par);
+  if (np == r->par || !(r->more[np - 2] || (r->more[np - 2] = net_range_new())))
+    return;
+  fprintf(stderr,
+          "[dts] reading at %.0f Mb/s, the file plays at %.0f and the demuxer had %.1f MiB in hand: %d connections\n",
+          bytes * 8 / 1e6 / secs, r->needMbps, ahead / 1048576.0, np);
+  r->par = np;
+}
+static void rd_stats(Reader *r, double bytes, double secs, double ahead) { /* every 40 rounds: speed and connections opened */
+  if (r->pf && r->heavy)
+    rd_more_par(r, bytes, secs, ahead);
   r->sRounds++;
   r->sBytes += bytes;
   r->sTime += secs;
@@ -318,8 +337,8 @@ static void rd_stats(Reader *r, double bytes, double secs) { /* every 40 rounds:
    came short. 1: the main part is in; 0: the end of the file; -1: it failed (or stop was raised). got: the bytes put */
 static int rd_fetch(Reader *r, long long at, int want, int reading, volatile int *stop, double *gotOut) {
   int np = reading ? r->par - 1 : 0, started = 0, rv = 1, tmo = rd_timeout(want);
-  pthread_t th[NPAR];
-  Part pt[NPAR]; /* reading on: the next parts alongside */
+  pthread_t th[RP_MAX];
+  Part pt[RP_MAX]; /* reading on: the next parts alongside */
   char pu[4096]; /* the parts' address for this round (the main read may drop r->cdn meanwhile) */
   if (r->size > 0)
     while (np > 0 && at + (long long)want * np >= r->size)
@@ -443,6 +462,7 @@ static void *pf_main(void *a) {
       cv_note(r->csGen, 0, 0, 0, 0, 0); /* (a window closes on a quiet ring too) */
       continue;
     }
+    double ahead0 = (double)(end - r->lastPos); /* what the demuxer has in hand as the round starts */
     pthread_mutex_unlock(&r->lk);
     double t0 = mono_s(), got = 0;
     int rv = rd_fetch(r, end, (int)want, 1, r->dead, &got);
@@ -452,7 +472,7 @@ static void *pf_main(void *a) {
     else if (rv == 0)
       r->pfFail = 0;
     if (rv > 0) {
-      rd_stats(r, got, mono_s() - t0);
+      rd_stats(r, got, mono_s() - t0, ahead0);
       rd_grow(r);
     }
     cv_gauge(r);
@@ -556,7 +576,7 @@ static int rd_read(void *ud, long long pos, unsigned char *buf, int n) {
       return rv;
     r->contig = at == end ? r->contig + 1 : 0;
     if (reading)
-      rd_stats(r, got, mono_s() - t0);
+      rd_stats(r, got, mono_s() - t0, 0); /* (no read-ahead thread here: ahead is not used) */
     if (!r->contig)
       r->grow = WANT_MIN; /* a seek: small again, then growing */
     else if (reading)
@@ -651,7 +671,7 @@ conv_unref(Conv *c) { /* the last holder frees it (the run in progress, the open
   if (c->src)
     D->close(c->src);
   net_range_free(c->rd.net);
-  for (int k = 0; k < NPAR - 1; k++)
+  for (int k = 0; k < RP_MAX - 1; k++)
     if (c->rd.more[k])
       net_range_free(c->rd.more[k]);
   free(c->rd.ring);
@@ -709,6 +729,7 @@ static void conv_tune(Conv *c, const SbdSrc *s, int mb) {
   c->rd.contig = 0;
   c->rd.grow = WANT_MIN;
   c->rd.heavy = 1;
+  c->rd.needMbps = mbps;
   pthread_mutex_unlock(&c->rd.lk);
   fprintf(stderr, "[dts] a heavy file (%.0f Mb/s): reads ahead, %d connections, a ring of %d MiB\n", mbps, c->rd.par,
           c->rd.ringSz >> 20);
