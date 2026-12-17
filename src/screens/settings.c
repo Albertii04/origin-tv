@@ -3661,6 +3661,33 @@ static void draw_language_search(void) {
     osk_draw(&languageKeyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 #if SB_REMOTE_PAD
+// SwiftUI reports the row that actually received focus. Avoid replaying moves
+// through the directional input path, which also scrolls the non-tvOS layout.
+void tv_preferences_input(int token) {
+  if (SCR != SCR_SET || app_overlay || topNav.active || languageEditing || best_speed_busy())
+    return;
+  int activate = token >= 20000, i = token - (activate ? 20000 : 10000);
+  if (i < 0 || S.cat < 0 || S.cat >= ncat || i / 1000 != S.zone)
+    return;
+  app_touch();
+  if (S.zone == 0 && i < ncat)
+    cat_focus(i, 0);
+  else if (S.zone == 1 && i == 1999 && cats[S.cat].opts == supS)
+    wnBtn = 1;
+  else if (S.zone == 1 && i - 1000 < cats[S.cat].n) {
+    wnBtn = 0;
+    opt_focus(i - 1000, 0);
+  } else if (S.zone == 2 && pick_setting() && i - 2000 < pick_setting()->nopts) {
+    if (ordMode && ordLift >= 0 && i - 2000 != ordLift)
+      return;
+    pick_focus(i - 2000, 0);
+  } else
+    return;
+  if (activate) {
+    app_key(K_OK, 1, 0);
+    app_key(K_OK, 0, 0);
+  }
+}
 static int tv_settings(void) {
   if (S.shown < 0 || S.shown >= ncat || S.cat < 0 || S.cat >= ncat)
     return 0;
@@ -3668,13 +3695,17 @@ static int tv_settings(void) {
   const Setting *pick = S.zone == 2 ? pick_setting() : NULL;
   const char *title = pick ? (pick->raw ? pick->lb : T(pick->lb)) : T(cat->lb);
   int active = pick ? 2000 + S.pick : S.zone == 0 ? S.cat : wnBtn ? 1999 : 1000 + S.idx;
-  float height = pick ? (pick == &lookS[0] ? LOOK_PICK_H : 0) : S.prevH;
-  if (!mp_settings(title, active, pick && ordMode ? ord_hint() : "", height))
+  float height = S.zone == 0 ? 0 : pick ? (pick == &lookS[0] ? LOOK_PICK_H : 0) : S.prevH;
+  if (!mp_settings(S.zone == 0 ? T("Settings") : title, active, pick && ordMode ? ord_hint() : "", height))
     return 0;
   for (int i = 0; i < ncat; ++i) {
     const Cat *c = &cats[i];
     mp_setting_row(i, T(c->lb), *c->g && (!i || strcmp(c->g, cats[i - 1].g)) ? T(c->g) : "",
                    "", c->ic, i == S.cat ? 6 : 0);
+  }
+  if (!S.zone) {
+    mp_settings_end();
+    return 1;
   }
   if (pick) {
     const char *cur = cur_val(pick);

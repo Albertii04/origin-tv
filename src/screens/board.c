@@ -1,6 +1,7 @@
 #include "platform/tvos/remote.h"
 #if SB_REMOTE_PAD
 #include "platform/tvos/MPGCBoard.h"
+#include "platform/tvos/NativeScene.h"
 #endif
 #include "core/saved_collections.h"
 #include "core/fillstat.h"
@@ -2385,6 +2386,20 @@ static void bill_draw(Board *b) {
   gfx_opacity_pop();
 }
 /* the open card's details, under it (cinematic Home): the facts, then two lines of description */
+#if SB_REMOTE_PAD
+static int tv_summary(const MetaParts *mp, const char *desc, float x, float y, float width, int lines) {
+  const char *pieces[] = { mp->name,    mp->imdb,    mp->year,    mp->rt,    mp->rest,
+                           mp->more[0], mp->more[1], mp->more[2], mp->genres };
+  char meta[720] = "";
+  for (int i = 0; i < 9; i++) {
+    size_t n = strlen(meta);
+    if (*pieces[i])
+      snprintf(meta + n, sizeof meta - n, "%s%s%s", n ? "   ·   " : "", i == 1 ? "IMDb  " : "", pieces[i]);
+  }
+  return mp_detail_block(MP_VIEW_SUMMARY, x, y, width, 54 + lines * DESC_LH, (const char *[]){ meta, desc }, 2, 0,
+                         lines);
+}
+#endif
 static void cine_details(Board *b, float x, float y, int rtl) {
   if (!b->heroSet || b->heroA.v <= 0.002f)
     return;
@@ -2392,6 +2407,12 @@ static void cine_details(Board *b, float x, float y, int rtl) {
   HeroLay *hl = hero_lay(b);
   int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   gfx_opacity_push(b->heroA.v);
+#if SB_REMOTE_PAD
+  if (!rtl && tv_summary(&hl->mp, v->desc, x, y, CINE_DESC_W, 2)) {
+    gfx_opacity_pop();
+    return;
+  }
+#endif
   meta_draw_p(&hl->mp, x, y, WHITE_A(230), align);
   if (v->desc[0])
     text_draw_wrapped(v->desc, x, y + 44, CINE_DESC_W, 2, DESC_PX, 400, WHITE_A(210), 0, align, DESC_LH);
@@ -2580,6 +2601,13 @@ static void hero_draw(Board *b) {
     y += lines * 76 * 1.04f;
   } /* text art on its way: the name waits unseen */
   y += 20;
+#if SB_REMOTE_PAD
+  if (!rtl && tv_summary(&hl->mp, v->desc, x, y, HERO_W, 3)) {
+    gfx_offset_pop();
+    gfx_opacity_pop();
+    return;
+  }
+#endif
   meta_draw_p(&hl->mp, x, y, WHITE_A(255), align);
   y += text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34;
   y += 16;
@@ -4258,7 +4286,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   if (r->mpRole == MP_DOCK) {
     float left = dock_left(r) - 34;
     mp_dock(left, y + 24, SB_W - 2 * left, card_h(r) + 48);
-  } else if (r->mpRole != MP_FEATURE && r->mpRole != MP_FILTER)
+  } else if (r->mpRole != MP_FEATURE && r->mpRole != MP_FILTER &&
+             !mp_detail_block(MP_VIEW_SHELF, 52, y + 18, SB_W - 104, lh, (const char *[]){ T(r->title) }, 1, 0, 0))
 #endif
     text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18, 31, 600, RGB(0xe9, 0xe9, 0xee), 0, SB_W - 104,
               rtl ? ALIGN_RIGHT : ALIGN_LEFT);

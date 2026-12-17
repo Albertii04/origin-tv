@@ -33,10 +33,11 @@ private struct Episode: View {
                     Image(uiImage: still).resizable().scaledToFill()
                         .opacity(parts[4].isEmpty ? 1 : 0.43)
                 }
-                LinearGradient(colors: [.clear, .clear, .black.opacity(0.56)],
-                               startPoint: .top, endPoint: .bottom)
+                LinearGradient(
+                    colors: [.clear, .clear, .black.opacity(0.56)],
+                    startPoint: .top, endPoint: .bottom)
             }
-            .aspectRatio(16/9, contentMode: .fit)
+            .aspectRatio(16 / 9, contentMode: .fit)
             .overlay(alignment: .topLeading) {
                 if !parts[3].isEmpty {
                     Text(parts[3]).font(.system(size: 22, weight: .medium))
@@ -50,11 +51,16 @@ private struct Episode: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if !watched && (0.01 ... 0.97).contains(progress) {
+                if !watched && (0.01...0.97).contains(progress) {
                     ProgressView(value: progress).tint(.white).padding(16)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if parts[5] == "1" {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white, lineWidth: 6)
+                }
+            }
             .padding(.bottom, 8)
             Text(parts[0]).font(.system(size: 31, weight: .bold)).lineLimit(1)
             if !parts[1].isEmpty {
@@ -86,10 +92,20 @@ final class MediaBlock: UIView {
     private var hosted: (UIView & UIContentView)?
     private var last: [String] = []
     private var artwork: UIImage?
+    // UIKit lifts the image inside the focused control, with the original
+    // SwiftUI surface retained for clipped cells and Reduce Motion.
+    @objc var liftImage: UIImage? { style == MP_VIEW_PROVIDER || style == MP_VIEW_ARTWORK ? artwork : nil }
     private var style = -1
     private var value = -1.0
 
     @objc func display(_ kind: Int, parts: [String], artwork image: UIImage?, value amount: Double) {
+        guard mp_valid_view(kind, parts.count) != 0 else {
+            assertionFailure("Invalid tvOS view snapshot")
+            hosted?.removeFromSuperview()
+            hosted = nil
+            style = -1
+            return
+        }
         guard style != kind || artwork !== image || amount != value || parts != last else { return }
         style = kind
         last = parts
@@ -98,12 +114,41 @@ final class MediaBlock: UIView {
         let config = UIHostingConfiguration {
             Group {
                 switch kind {
-                case 0: Information(parts: parts)
-                case 1:
+                case MP_VIEW_INFO: Information(parts: parts)
+                case MP_VIEW_SYNOPSIS:
                     Text(parts[0]).font(.system(size: 28)).lineSpacing(4).lineLimit(3)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).opacity(0.87)
-                case 2, 3: Episode(parts: parts, still: image, watched: kind == 3, progress: amount)
-                default: Source(parts: parts, selected: amount != 0)
+                case MP_VIEW_EPISODE, MP_VIEW_WATCHED:
+                    Episode(parts: parts, still: image, watched: kind == MP_VIEW_WATCHED, progress: amount)
+                case MP_VIEW_TABS: BrowseTabs(parts: parts, selection: Int(amount))
+                case MP_VIEW_SHELF: ShelfHeading(title: parts[0])
+                case MP_VIEW_CAPTION: PosterCaption(parts: parts, progress: amount)
+                case MP_VIEW_PROVIDER: ProviderTile(parts: parts, artwork: image, focused: amount != 0)
+                case MP_VIEW_ACTION: MediaAction(parts: parts, hold: amount)
+                case MP_VIEW_CREDIT: Credit(name: parts[0], portrait: image, focused: amount != 0)
+                case MP_VIEW_ARTWORK:
+                    if let image { Image(uiImage: image).resizable().opacity(amount) }
+                case MP_VIEW_SUMMARY: HeroSummary(parts: parts, lines: Int(amount))
+                case MP_VIEW_TITLE:
+                    Text(parts[0]).font(.system(size: 76, weight: .bold)).lineLimit(2)
+                        .minimumScaleFactor(0.72).frame(maxWidth: .infinity, alignment: .leading)
+                case MP_VIEW_OPTION_HEADER: OptionHeading(parts: parts)
+                case MP_VIEW_PLAYBACK_OPTION: PlaybackOption(parts: parts, artwork: image, selected: amount != 0)
+                case MP_VIEW_PROGRAM: GuideTile(parts: parts, background: image, focused: amount != 0)
+                case MP_VIEW_PROFILE: ProfileTile(parts: parts, avatar: image, focus: amount)
+                case MP_VIEW_ACCOUNT: AccountControl(parts: parts, selected: amount != 0)
+                case MP_VIEW_RATINGS: Ratings(parts: parts, total: amount)
+                case MP_VIEW_REVIEW: Review(parts: parts, focused: amount != 0)
+                case MP_VIEW_HEADING:
+                    Text(parts[0]).font(.system(size: amount, weight: .semibold)).lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .frame(
+                            maxWidth: .infinity, maxHeight: .infinity,
+                            alignment: parts[1] == "1" ? .center : .leading)
+                case MP_VIEW_SOURCE: Source(parts: parts, selected: amount != 0)
+                case MP_VIEW_HELP: HelpPage(parts: parts, step: Int(amount))
+                case MP_VIEW_DIAGNOSTIC: DiagnosticStatus(parts: parts, state: Int(amount))
+                default: EmptyView()
                 }
             }
             .ignoresSafeArea()
@@ -122,5 +167,77 @@ final class MediaBlock: UIView {
             addSubview(view)
             hosted = view
         }
+    }
+}
+
+private struct MediaAction: View {
+    let parts: [String]
+    let hold: Double
+    var body: some View {
+        let focused = parts[2] == "1"
+        HStack(spacing: 12) {
+            if !parts[1].isEmpty {
+                Image(systemName: parts[1]).font(.system(size: parts[4] == "1" ? 36 : 26, weight: .semibold))
+            }
+            if !parts[0].isEmpty {
+                Text(parts[0]).font(.system(size: 25, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(focused ? Color.black : Color.white)
+        .background(
+            focused
+                ? Color.white
+                : parts[3] == "1" ? Color(red: 0.25, green: 0.42, blue: 0.71) : Color(white: 0.24, opacity: 0.88),
+            in: Capsule()
+        )
+        .overlay(alignment: .bottom) {
+            if hold > 0 {
+                ProgressView(value: min(hold, 1)).progressViewStyle(.linear)
+                    .padding(.horizontal, 26).padding(.bottom, 9)
+            }
+        }
+    }
+}
+
+private struct Credit: View {
+    let name: String
+    let portrait: UIImage?
+    let focused: Bool
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size.width * 124 / 140
+            VStack(spacing: size * 0.09) {
+                ZStack {
+                    Circle().fill(.white.opacity(0.09))
+                    if let portrait {
+                        Image(uiImage: portrait).resizable().scaledToFill().clipShape(Circle())
+                    } else {
+                        Image(systemName: "person.fill").font(.title).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: size, height: size)
+                .overlay(Circle().strokeBorder(.white, lineWidth: focused ? 5 : 0))
+                Text(name).font(.system(size: size * 0.19, weight: .semibold))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.82)
+                    .foregroundStyle(.white.opacity(focused ? 1 : 0.88))
+            }.frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+}
+
+private struct HeroSummary: View {
+    let parts: [String]
+    let lines: Int
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(parts[0]).font(.system(size: 27, weight: .medium)).lineLimit(1).minimumScaleFactor(0.72)
+            if !parts[1].isEmpty {
+                Text(parts[1]).font(.system(size: 28)).lineSpacing(3).lineLimit(lines)
+                    .foregroundStyle(.white.opacity(0.84))
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

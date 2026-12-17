@@ -1,3 +1,7 @@
+#include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
 #include "core/saved_collections.h"
@@ -602,7 +606,28 @@ static void draw(void) {
   draw_menu();
   fx_draw();
 } /* (the action's chip outlives the menu) */
+#if SB_REMOTE_PAD
+static void tv_menu_select(int i) {
+  if (!M.open || app_overlay != &menu)
+    return;
+  if (i < 0)
+    menu_close();
+  else if (i < M.n)
+    item_act(i, 0);
+}
+#endif
 static void draw_menu(void) {
+#if SB_REMOTE_PAD
+  if (M.closing)
+    return;
+  if (M.open && app_overlay == &menu) {
+    const char *labels[MENU_ACTIONS];
+    for (int i = 0; i < M.n; i++)
+      labels[i] = M.labels[i];
+    if (mp_sheet(1, M.it.name, M.sub[0] ? M.sub : M.kind, labels, M.n, M.idx, tv_menu_select))
+      return;
+  }
+#endif
   float a = M.closing ? M.out.v : M.open ? M.op.v : 0;
   if (a <= 0.001f)
     return;

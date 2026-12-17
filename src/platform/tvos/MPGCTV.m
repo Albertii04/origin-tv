@@ -1,3 +1,4 @@
+#import "NativeSheets.h"
 // Platform catalogs and live guide supply data to the same UIKit stage as Movies.
 #include "MPGCBoard.h"
 #import "MPGCData.h"
@@ -16,6 +17,8 @@
 #import <AVKit/AVKit.h>
 #import <UIKit/UIKit.h>
 extern UIViewController *mp_presenter(void);
+extern void mp_program(UIImage *, NSArray *, BOOL, float, float, float, float);
+extern void mp_provider_tile(UIImage *, NSString *, BOOL, BOOL, float, float, float, float);
 extern void mp_tile(UIImage *, float, float, float, float);
 
 static __weak UIWindow *origin;
@@ -143,8 +146,28 @@ static void pill(CGRect rect, UIColor *color) {
   [color setFill];
   [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:rect.size.height / 2] fill];
 }
-static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL hero, BOOL focus, NSUInteger index,
-                          NSUInteger total) {
+static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUInteger total) {
+  NSString *station = it[@"station"] ?: it[@"group"] ?: @"";
+  NSString *time = airtime(it);
+  NSString *heading = !hero             ? [time stringByReplacingOccurrencesOfString:@"EN DIRECTO" withString:@"AHORA"]
+                      : !it[@"sources"] ? @"TV EN DIRECTO"
+                      : !it[@"start"]   ? station
+                                        : [NSString stringWithFormat:@"%@    ·    %@", station, time];
+  NSString *detail = hero ? ([it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"")
+                          : it[@"station"] ?: it[@"next"] ?: @"Ver canal";
+  double duration = it[@"start"] && it[@"end"] ? [it[@"end"] timeIntervalSinceDate:it[@"start"]] : 0;
+  double progress =
+      [it[@"live"] boolValue] && duration > 0 ? MIN(1, MAX(0, -[it[@"start"] timeIntervalSinceNow] / duration)) : -1;
+  NSString *remaining =
+      progress < 0
+          ? @""
+          : [NSString stringWithFormat:@"Quedan %ld min", (long)MAX(0, ceil([it[@"end"] timeIntervalSinceNow] / 60))];
+  return @[
+    hero ? @"1" : @"0", it[@"sources"] ? @"1" : @"0", [it[@"sport"] boolValue] ? @"1" : @"0", @(progress).stringValue,
+    heading, it[@"name"] ?: @"", detail, remaining, @(index).stringValue, @(total).stringValue
+  ];
+}
+static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL hero) {
   UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
   format.scale = 1;
   return [[[UIGraphicsImageRenderer alloc]
@@ -154,8 +177,8 @@ static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL he
     CGRect bounds = (CGRect){CGPointZero, size};
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:hero ? 32 : 22];
     [path addClip];
-    BOOL on = [it[@"live"] boolValue], sport = [it[@"sport"] boolValue];
-    UIColor *base = ink(sport ? 0x092b2b : 0x151d31), *accent = ink(sport ? 0x78efcb : 0xabcaff);
+    BOOL sport = [it[@"sport"] boolValue];
+    UIColor *base = ink(sport ? 0x092b2b : 0x151d31);
     [base setFill];
     UIRectFill(bounds);
     CGFloat artW = hero ? 1010 : 135;
@@ -218,60 +241,6 @@ static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL he
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(gradient);
     CGColorSpaceRelease(space);
-    NSString *station = it[@"station"] ?: it[@"group"] ?: @"";
-    CGFloat progress = 0;
-    if (on)
-      progress = MIN(1, MAX(0, -[it[@"start"] timeIntervalSinceNow] / [it[@"end"] timeIntervalSinceDate:it[@"start"]]));
-    if (hero) {
-      BOOL playable = it[@"sources"] != nil;
-      NSString *heading = !playable       ? @"TV EN DIRECTO"
-                          : !it[@"start"] ? station
-                                          : [NSString stringWithFormat:@"%@    ·    %@", station, airtime(it)];
-      pill(CGRectMake(56, 58, 14, 14), on ? ink(0xff5264) : accent);
-      liveText(heading, CGRectMake(86, 47, 922, 40), 26, UIFontWeightSemibold, accent);
-      NSString *name = it[@"name"];
-      CGFloat fs = 58;
-      while (fs > 40 &&
-             [name sizeWithAttributes:@{NSFontAttributeName : [UIFont systemFontOfSize:fs weight:UIFontWeightBold]}]
-                     .width > 920)
-        fs -= 2;
-      liveText(name, CGRectMake(54, 98, 940, 83), fs, UIFontWeightBold, UIColor.whiteColor);
-      NSString *desc = [it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"";
-      liveText(desc, CGRectMake(56, 187, 902, 101), 27, UIFontWeightRegular, ink(0xd5dbea));
-      if (playable) {
-        pill(CGRectMake(56, 318, 214, 65), focus ? UIColor.whiteColor : ink(0x38435a));
-        UIColor *fg = focus ? UIColor.blackColor : UIColor.whiteColor;
-        [[[UIImage systemImageNamed:@"play.fill"] imageWithTintColor:fg
-                                                       renderingMode:UIImageRenderingModeAlwaysOriginal]
-            drawInRect:CGRectMake(83, 340, 20, 22)];
-        liveText(@"Ver ahora", CGRectMake(117, 333, 146, 40), 27, UIFontWeightSemibold, fg);
-        if (on) {
-          pill(CGRectMake(312, 347, 287, 7), [UIColor colorWithWhite:1 alpha:.22]);
-          pill(CGRectMake(312, 347, MAX(7, 287 * progress), 7), accent);
-          liveText([NSString stringWithFormat:@"Quedan %ld min", (long)ceil([it[@"end"] timeIntervalSinceNow] / 60)],
-                   CGRectMake(626, 334, 292, 40), 25, UIFontWeightRegular, ink(0xe2e7f2));
-        }
-      }
-      for (NSUInteger i = 0; i < total; i++)
-        pill(CGRectMake(w - total * 24 - 38 + i * 24, h - 42, 12, 12), [UIColor colorWithWhite:1
-                                                                                         alpha:i == index ? 1 : .45]);
-      if (focus) {
-        [UIColor.whiteColor setStroke];
-        path.lineWidth = 7;
-        [path stroke];
-      }
-    } else {
-      NSString *time = airtime(it);
-      if (on)
-        time = [time stringByReplacingOccurrencesOfString:@"EN DIRECTO" withString:@"AHORA"];
-      liveText(time, CGRectMake(21, 19, 282, 29), 20, UIFontWeightSemibold, accent);
-      liveText(it[@"name"], CGRectMake(20, 54, 277, 68), 26, UIFontWeightBold, UIColor.whiteColor);
-      liveText(it[@"station"]?:it[@"next"]?:@"Ver canal",CGRectMake(21,133,273,33),22,UIFontWeightRegular,ink(0xc8d1e4));
-      if (on) {
-        pill(CGRectMake(21, 171, 250, 5), [UIColor colorWithWhite:1 alpha:.22]);
-        pill(CGRectMake(21, 171, MAX(5, 250 * progress), 5), accent);
-      }
-    }
   }];
 }
 
@@ -379,17 +348,23 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   return self;
 }
 - (void)menu:(NSString *)title choices:(NSArray *)choices select:(void (^)(NSString *))select {
-  UIAlertController *a = [UIAlertController alertControllerWithTitle:title
-                                                             message:nil
-                                                      preferredStyle:UIAlertControllerStyleActionSheet];
-  for (NSString *choice in choices)
-    [a addAction:[UIAlertAction actionWithTitle:choice
-                                          style:UIAlertActionStyleDefault
-                                        handler:^(UIAlertAction *action) {
-                                          select(choice);
-                                        }]];
-  [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
-  [mp_presenter() presentViewController:a animated:YES completion:nil];
+  MPSheetController *panel = [MPSheetController new];
+  panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
+  panel.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+  __weak MPSheetController *weakPanel = panel;
+  [panel display:title
+        subtitle:@""
+         choices:[choices arrayByAddingObject:@"Cancelar"]
+            menu:YES
+         initial:0
+          choose:^(int32_t i) {
+            [weakPanel dismissViewControllerAnimated:YES
+                                          completion:^{
+                                            if (i >= 0 && i < choices.count)
+                                              select(choices[i]);
+                                          }];
+          }];
+  [mp_presenter() presentViewController:panel animated:YES completion:nil];
 }
 static void fillItem(NSDictionary *it, Item *out) {
 #define COPY_FIELD(field) snprintf(out->field, sizeof out->field, "%s", [it[@ #field] UTF8String] ?: "")
@@ -872,34 +847,36 @@ void mpgc_draw(int live, int section, int index, int focused, float x, float y, 
     it = entry(live, section, index);
   }
   BOOL program = hero || (live && section > 0);
-  NSString *key = [NSString stringWithFormat:@"%d/%lu/%d/%g", section, (unsigned long)(hero ? m->_featureIndex : index),
-                                             (hero || section == 0) && focused, w];
-  UIImage *art;
-  if (live) {
+  NSString *key =
+      [NSString stringWithFormat:@"%d/%lu/%g", section, (unsigned long)(hero ? m->_featureIndex : index), w];
+  if (program) {
+    // Keep only visible artwork across frames. Recompute the timeline once a minute.
     NSDictionary *saved = m->_previous[key];
-    UIImage *photo = saved[@"photo"];
-    if (!photo && program)
-      photo = broadcastImage(it[@"poster"]);
-    if (saved && photo == saved[@"photo"] && [saved[@"minute"] integerValue] == m->_visibleMinute)
-      art = saved[@"tile"];
-    if (art)
-      m->_visible[key] = saved;
-    else {
-      art = program ? broadcast(CGSizeMake(w, h), it, photo, hero, focused, m->_featureIndex, m->_featured.count)
-                    : tile(CGSizeMake(w, h), it, focused);
-      NSMutableDictionary *record = [@{@"tile" : art, @"minute" : @(m->_visibleMinute)} mutableCopy];
+    UIImage *photo = saved[@"photo"] ?: broadcastImage(it[@"poster"]);
+    if (!saved || photo != saved[@"photo"] || [saved[@"minute"] integerValue] != m->_visibleMinute) {
+      UIImage *art = photo == saved[@"photo"] ? saved[@"tile"] : nil;
+      NSMutableDictionary *record = [@{
+        @"tile" : art ?: broadcast(CGSizeMake(w, h), it, photo, hero),
+        @"minute" : @(m->_visibleMinute),
+        @"fields" : guideFields(it, hero, m->_featureIndex, m->_featured.count)
+      } mutableCopy];
       if (photo)
         record[@"photo"] = photo;
-      m->_visible[key] = record;
+      saved = record;
     }
+    m->_visible[key] = saved;
+    mp_program(saved[@"tile"], saved[@"fields"], focused, x, y, w, h);
   } else {
-    art = [m->_tiles objectForKey:key];
-    if (!art) {
-      art = tile(CGSizeMake(w, h), it, focused);
-      [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
+    UIImage *art = nil;
+    if (it[@"code"]) {
+      art = [m->_tiles objectForKey:key];
+      if (!art) {
+        art = tile(CGSizeMake(w, h), it, focused);
+        [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
+      }
     }
+    mp_provider_tile(art, it[@"name"], [it[@"chosen"] boolValue], focused, x, y, w, h);
   }
-  mp_tile(art, x, y, w, h);
 }
 // One contextual toolbar replaces the global tabs inside a provider. All
 // operations use the same provider model as the visible rows.
@@ -948,14 +925,18 @@ void mpgc_header(void) {
   }
   CGFloat x = 320;
   const CGFloat widths[] = {360, 130, 208, 156, 202, 198, 214};
+  MPTab tabs[sizeof(widths) / sizeof(*widths)];
+  NSString *search = [@"Buscar en " stringByAppendingString:m->_provider[@"name"]];
   for (int i = 0; i < actions().count; i++) {
     NSString *title = actions()[i];
     if (i == 0)
-      title = [@"Buscar en " stringByAppendingString:m->_provider[@"name"]];
+      title = search;
+    tabs[i] = (MPTab){title.UTF8String, i ? "" : "magnifyingglass", x, widths[i], 0};
     hit_control(topNav.active && i == headerIndex, title.UTF8String, x, 26, widths[i], 60, mpgc_header_focus,
                 headerAction, i, 0);
     x += widths[i] + 10;
   }
+  mp_tabs(26, 60, tabs, (int)actions().count, topNav.active ? headerIndex : -1);
   if (m->_rows.count <= 1) {
     NSString *status = m->_rows.firstObject[@"name"];
     text_draw(status.UTF8String ?: "", 960, 490, 32, 500, 0xffeeeeee, 0, 1680, ALIGN_CENTER);

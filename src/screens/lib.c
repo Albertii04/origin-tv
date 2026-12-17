@@ -674,49 +674,67 @@ static void draw(void) {
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float hx = rtl ? SB_W - 48 : 48;
   /* the page's name, as Netflix's My List: no backdrop, no title's details over the grid */
-  text_draw(T("My List"), hx, 118, 44, 600, WHITE_A(255), -0.4f, 0, al);
+#if SB_REMOTE_PAD
+  if (rtl || !mp_detail_block(MP_VIEW_HEADING, hx, 118, SB_W - 96, 59, (const char *[]){ T("My List"), "0" }, 2, 0, 44))
+#endif
+    text_draw(T("My List"), hx, 118, 44, 600, WHITE_A(255), -0.4f, 0, al);
   /* the rail: pills under the buttons */
   float nx = L.zone == 0 ? nudge_x(&L.nudge) : 0, ny = L.zone == 0 ? nudge_y(&L.nudge) : 0;
 #define RX(px, w) (rtl ? SB_W - RAIL_X - (px) - (w) : RAIL_X + (px))
+#if SB_REMOTE_PAD
+  MPTab tabs[NB];
+  char names[NB][224];
+  for (int i = 0; i < NB; ++i) {
+    float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w);
+    snprintf(names[i], sizeof names[i], "%s%s%s", L.lbl[i], i < NF ? "  " : "", i < NF ? L.cnt[i] : "");
+    tabs[i] = (MPTab){ names[i], i == NB - 1 ? "arrow.up.arrow.down" : "", x, w, i == L.tab };
+  }
+  if (mp_tabs(RAIL_Y, PILL_H, tabs, NB, L.zone == 0 ? L.ri : -1)) {
+    for (int i = 0; i < NB; ++i)
+      hit_control(L.zone == 0 && i == L.ri, names[i], tabs[i].x, RAIL_Y, tabs[i].width, PILL_H, rail_focus, NULL, i, 0);
+  } else
+#endif
   {
-    const Pill *ps[2] = { &L.pc, &L.ps };
-    for (int k = 0; k < 2; k++) {
-      const Pill *p = ps[k];
-      if (p->a.v > 0.001f) {
-        gfx_opacity_push(p->a.v);
-        gfx_rrect(RX(p->x.v, p->w.v), RAIL_Y, p->w.v, PILL_H, PILL_H / 2, WHITE_A(46));
-        gfx_opacity_pop();
+    {
+      const Pill *ps[2] = { &L.pc, &L.ps };
+      for (int k = 0; k < 2; k++) {
+        const Pill *p = ps[k];
+        if (p->a.v > 0.001f) {
+          gfx_opacity_push(p->a.v);
+          gfx_rrect(RX(p->x.v, p->w.v), RAIL_Y, p->w.v, PILL_H, PILL_H / 2, WHITE_A(46));
+          gfx_opacity_pop();
+        }
       }
     }
-  }
-  if (L.pf.a.v > 0.001f) {
-    float pk = L.press.on ? (timer_x(&L.press) < 0.36f ? 1 - 0.04f * timer_x(&L.press) / 0.36f
-                                                       : 0.96f + 0.04f * (timer_x(&L.press) - 0.36f) / 0.64f)
-                          : 1; /* OK: the highlight gives under the press */
-    float px = RX(L.pf.x.v, L.pf.w.v) + nx;
-    gfx_opacity_push(L.pf.a.v);
-    gfx_scale_push(pk, pk, px, RAIL_Y + PILL_H / 2);
-    gfx_rrect(px, RAIL_Y + ny, L.pf.w.v, PILL_H, PILL_H / 2, RGB(0xe5, 0xe5, 0xe5));
-    gfx_scale_pop();
-    gfx_opacity_pop();
-  }
-  for (int i = 0; i < NB; i++) {
-    int f = L.zone == 0 && i == L.ri, open = is_open(i);
-    float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w), bxn = f ? nx : 0, byn = f ? ny : 0;
-    hit_control(f, L.lbl[i], x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
-    (void)open;
-    uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
-    float pad = 28, ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
-    if (i == NB - 1) { /* the sort: its icon, then the order in words (OK moves to the next order) */
-      icon_draw("lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
-      pad = 24 + 30 + 10;
+    if (L.pf.a.v > 0.001f) {
+      float pk = L.press.on ? (timer_x(&L.press) < 0.36f ? 1 - 0.04f * timer_x(&L.press) / 0.36f
+                                                         : 0.96f + 0.04f * (timer_x(&L.press) - 0.36f) / 0.64f)
+                            : 1; /* OK: the highlight gives under the press */
+      float px = RX(L.pf.x.v, L.pf.w.v) + nx;
+      gfx_opacity_push(L.pf.a.v);
+      gfx_scale_push(pk, pk, px, RAIL_Y + PILL_H / 2);
+      gfx_rrect(px, RAIL_Y + ny, L.pf.w.v, PILL_H, PILL_H / 2, RGB(0xe5, 0xe5, 0xe5));
+      gfx_scale_pop();
+      gfx_opacity_pop();
     }
-    gfx_clip_push(x, RAIL_Y, w, PILL_H);
-    float tx = (rtl ? x + w - pad : x + pad) + bxn;
-    float tw = text_draw(L.lbl[i], tx, ty, 26, 500, fg, 0, 0, al);
-    if (i < NF)
-      text_draw(L.cnt[i], rtl ? tx - tw - 10 : tx + tw + 10, ty, 26, 500, col_alpha(fg, 0.6f), 0, 0, al);
-    gfx_clip_pop();
+    for (int i = 0; i < NB; i++) {
+      int f = L.zone == 0 && i == L.ri, open = is_open(i);
+      float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w), bxn = f ? nx : 0, byn = f ? ny : 0;
+      hit_control(f, L.lbl[i], x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
+      (void)open;
+      uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
+      float pad = 28, ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
+      if (i == NB - 1) { /* the sort: its icon, then the order in words (OK moves to the next order) */
+        icon_draw("lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
+        pad = 24 + 30 + 10;
+      }
+      gfx_clip_push(x, RAIL_Y, w, PILL_H);
+      float tx = (rtl ? x + w - pad : x + pad) + bxn;
+      float tw = text_draw(L.lbl[i], tx, ty, 26, 500, fg, 0, 0, al);
+      if (i < NF)
+        text_draw(L.cnt[i], rtl ? tx - tw - 10 : tx + tw + 10, ty, 26, 500, col_alpha(fg, 0.6f), 0, 0, al);
+      gfx_clip_pop();
+    }
   }
 #undef RX
   /* the grid: the focused row on top, the rows around it */

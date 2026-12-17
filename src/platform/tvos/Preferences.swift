@@ -17,6 +17,7 @@ private struct Preference: Identifiable {
 
 private struct PreferencePage {
     var title = ""
+    var language = Locale.current.identifier
     var active = 0
     var categories = [Preference]()
     var rows = [Preference]()
@@ -39,115 +40,140 @@ private struct PreviewSlot: UIViewRepresentable {
 private struct Preferences: View {
     @ObservedObject var model: PreferenceModel
     @FocusState private var cursor: Int?
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    private let symbols = ["g_heart": "heart", "g_bolt": "bolt", "set_play": "play.circle",
+    private let symbols = [
+        "g_heart": "heart", "g_bolt": "bolt", "set_play": "play.circle",
         "set_subs": "captions.bubble", "set_aud": "speaker.wave.2", "g_spark": "sparkles",
         "set_look": "paintpalette", "set_tabs": "rectangle.split.3x1", "set_lang": "globe",
         "set_acct": "person.crop.circle", "set_addon": "puzzlepiece.extension", "set_keys": "key",
-        "info": "info.circle", "set_out": "rectangle.portrait.and.arrow.right"]
+        "info": "info.circle", "set_out": "rectangle.portrait.and.arrow.right",
+    ]
 
-    private func cell(_ row: Preference) -> some View {
-        let sidebar = row.id < 1000
-        return Button {
-            if model.page.active == row.id { model.press?(4) }
-        } label: {
-            HStack(spacing: 21) {
-                if sidebar {
-                    Image(systemName: symbols[row.icon] ?? "gearshape").frame(width: 40)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(row.name).font(.system(size: 30, weight: .medium)).lineLimit(2)
-                    if !sidebar && !row.detail.isEmpty {
-                        Text(row.detail).font(.system(size: 23)).opacity(0.73).lineLimit(3)
-                    }
-                }
-                Spacer(minLength: 4)
-                switch row.style {
-                case 1, 2:
-                    Color.clear.frame(width: 70, height: 40).overlay {
-                            Capsule().fill(row.style == 2 ? Color.green : .gray.opacity(0.6))
-                                .frame(width: 66, height: 38)
-                                .overlay(alignment: row.style == 2 ? .trailing : .leading) {
-                                    Circle().fill(.white).padding(4)
-                                }
-                        }.frame(width: 70).accessibilityLabel(row.value)
-                case 3: Image(systemName: "checkmark")
-                case 4: Image(systemName: "arrow.up.arrow.down")
-                default:
-                    if !row.value.isEmpty {
-                        Text(row.value).font(.system(size: 26)).lineLimit(2).opacity(0.8)
-                    }
-                    if row.style == 5 { Image(systemName: "chevron.right").font(.caption) }
-                }
-            }
-            .padding(.horizontal, 22).padding(.vertical, 15)
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .foregroundStyle(cursor == row.id ? Color.black : Color.white)
-            .background(RoundedRectangle(cornerRadius: 19, style: .continuous)
-                .fill(cursor == row.id ? Color.clear : .white.opacity(row.style == 6 ? 0.21 : sidebar ? 0.001 : 0.075)))
-            .opacity(row.style == -1 ? 0.5 : 1)
+    private var page: PreferencePage { model.page }
+    private var depth: Int { page.active / 1000 }
+    private var rows: [Preference] { depth == 0 ? page.categories : page.rows }
+    private var selected: Preference? { rows.first { $0.id == (cursor ?? page.active) } }
+    private var category: Preference? { page.categories.first { $0.style == 6 } }
+    private var groups: [[Preference]] {
+        var sections = [[Preference]]()
+        for row in rows {
+            if sections.isEmpty || (depth == 0 && !row.detail.isEmpty) { sections.append([]) }
+            sections[sections.count - 1].append(row)
         }
-        .buttonStyle(.plain)
-        .focused($cursor, equals: row.id)
-        .id(row.id)
+        return sections
     }
 
-    private func column(_ rows: [Preference], sidebar: Bool) -> some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 11) {
-                    if !sidebar {
-                        if let preview = model.page.preview {
-                            PreviewSlot(content: preview).frame(height: model.page.previewHeight)
-                        }
-                        if !model.page.hint.isEmpty {
-                            Text(model.page.hint).font(.caption).foregroundStyle(.secondary).padding(.bottom)
-                        }
-                    }
-                    ForEach(rows) { row in
-                        if sidebar && !row.detail.isEmpty {
-                            Text(row.detail).font(.system(size: 24, weight: .semibold))
-                                .foregroundStyle(.secondary).padding(.leading, 22).padding(.top, 14)
-                        }
-                        cell(row)
-                    }
-                }.padding(.horizontal, 22).padding(.vertical, 16)
+    private func activate(_ row: Preference) {
+        model.press?(Int32(20000 + row.id))
+    }
+
+    @ViewBuilder private func cell(_ row: Preference) -> some View {
+        if row.style == 1 || row.style == 2 {
+            let control = Toggle(row.name, isOn: Binding(get: { row.style == 2 }, set: { _ in activate(row) }))
+                .accessibilityHint(row.detail)
+            if #available(tvOS 18, *) {
+                control.toggleStyle(.switch)
+            } else {
+                control
             }
-            .scrollIndicators(.hidden)
-            .onChange(of: model.page.active, initial: true) { _, target in
-                guard rows.contains(where: { $0.id == target }) else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { reader.scrollTo(target) }
-                cursor = target
+        } else {
+            Button {
+                activate(row)
+            } label: {
+                HStack(spacing: 20) {
+                    if row.id < 1000 {
+                        Image(systemName: symbols[row.icon] ?? "gearshape")
+                            .frame(width: 48).accessibilityHidden(true)
+                    }
+                    Text(row.name).multilineTextAlignment(.leading)
+                    Spacer(minLength: 10)
+                    if !row.value.isEmpty {
+                        Text(row.value).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    if row.style == 3 || row.style == 4 {
+                        Image(systemName: row.style == 3 ? "checkmark" : "arrow.up.arrow.down")
+                            .accessibilityHidden(true)
+                    } else if row.style == 5 || row.id < 1000 && row.icon != "set_out" {
+                        Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+                    }
+                }
             }
+            .disabled(row.style == -1)
+            .accessibilityLabel(row.name)
+            .accessibilityValue(row.value)
+            .accessibilityHint(depth == 0 ? "" : row.detail)
+            .accessibilityAddTraits(row.style == 3 || row.style == 4 ? .isSelected : [])
+        }
+    }
+
+    private var context: some View {
+        VStack(spacing: 32) {
+            if depth != 0, let preview = page.preview {
+                PreviewSlot(content: preview)
+                    .frame(width: 980, height: page.previewHeight)
+                    .scaleEffect(0.65)
+                    .frame(width: 637, height: page.previewHeight * 0.65)
+            } else {
+                Image(systemName: symbols[(depth == 0 ? selected : category)?.icon ?? ""] ?? "gearshape")
+                    .font(.system(size: 110, weight: .light)).accessibilityHidden(true)
+            }
+            Text(page.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if depth != 0 {
+                Text(page.hint.isEmpty ? selected?.detail ?? "" : page.hint)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .accessibilityHidden(page.hint.isEmpty)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(width: 650)
+    }
+
+    private var options: some View {
+        List {
+            ForEach(groups, id: \.first?.id) { group in
+                Section {
+                    ForEach(group) { row in
+                        cell(row).focused($cursor, equals: row.id).id(row.id)
+                    }
+                } header: {
+                    if depth == 0, let heading = group.first?.detail, !heading.isEmpty { Text(heading) }
+                }
+            }
+        }
+        .id(depth)
+        .onChange(of: cursor) { _, value in
+            guard let value, rows.contains(where: { $0.id == value }), page.active != value else { return }
+            model.press?(Int32(10000 + value))
         }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 62) {
-            column(model.page.categories, sidebar: true).frame(width: 548)
-            VStack(alignment: .leading, spacing: 12) {
-                Text(model.page.title).font(.system(size: 48, weight: .bold)).lineLimit(1)
-                    .minimumScaleFactor(0.65).padding(.leading, 25)
-                column(model.page.rows, sidebar: false)
-            }.padding(.top, 18)
-        }
-        .padding(.horizontal, 110).padding(.bottom, 40)
-        .environment(\.colorScheme, .dark)
-        .ignoresSafeArea()
-        .onMoveCommand { direction in
-            switch direction {
-            case .up: model.press?(0)
-            case .down: model.press?(1)
-            case .left: model.press?(2)
-            case .right: model.press?(3)
-            default: break
+        HStack(spacing: 70) {
+            context
+            ScrollViewReader { reader in
+                Group {
+                    if rows.contains(where: { $0.style == 4 }) {
+                        options.onMoveCommand { direction in
+                            if direction == .up { model.press?(0) }
+                            if direction == .down { model.press?(1) }
+                        }
+                    } else {
+                        options
+                    }
+                }
+                .onChange(of: page.active, initial: true) { _, target in
+                    guard target != cursor else { return }
+                    reader.scrollTo(target)
+                    cursor = target
+                }
             }
         }
+        .padding(.horizontal, 110).padding(.vertical, 60)
+        .background(Color(white: 0.075).ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .environment(\.locale, Locale(identifier: page.language))
         .onExitCommand { model.press?(5) }
-        .onChange(of: cursor) { _, new in
-            if new != model.page.active { cursor = model.page.active }
-        }
     }
 }
 
@@ -166,10 +192,13 @@ final class PreferencesController: UIViewController {
         host.didMove(toParent: self)
     }
 
-    @objc func display(_ title: String, active: Int, categories: NSArray, rows: NSArray, hint: String,
-                       preview: UIView?, height: CGFloat, press: @escaping (Int32) -> Void) {
+    @objc func display(
+        _ title: String, language: String, active: Int, categories: NSArray, rows: NSArray, hint: String,
+        preview: UIView?, height: CGFloat, press: @escaping (Int32) -> Void
+    ) {
         model.press = press
-        model.page = PreferencePage(title: title, active: active,
+        model.page = PreferencePage(
+            title: title, language: language, active: active,
             categories: categories.compactMap { ($0 as? NSArray).map(Preference.init) },
             rows: rows.compactMap { ($0 as? NSArray).map(Preference.init) },
             hint: hint, preview: preview, previewHeight: height)

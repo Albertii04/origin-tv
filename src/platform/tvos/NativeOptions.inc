@@ -45,7 +45,8 @@ void mp_option_text(const char *text, float offset) {
 @interface MPOptionController : UIViewController
 @property (strong) UIView *shade;
 @property (strong) UIVisualEffectView *surface;
-@property (strong) UILabel *heading, *subtitle, *body;
+@property (strong) MPMediaBlock *heading;
+@property (strong) UILabel *body;
 @property (strong) NSMutableDictionary<NSNumber *, UIScrollView *> *lanes;
 @property (strong) NSMutableDictionary<NSString *, MPFocusButton *> *cells;
 @property (strong) MPOptionFrame *last;
@@ -67,17 +68,12 @@ void mp_option_text(const char *text, float offset) {
   self.view.layer.zPosition = 20000;
   self.view.accessibilityViewIsModal = YES;
   _surface.contentView.backgroundColor = [UIColor colorWithWhite:.035 alpha:.64];
-  _heading = [UILabel new];
-  _heading.font = [UIFont systemFontOfSize:38 weight:UIFontWeightBold];
-  _heading.adjustsFontSizeToFitWidth = YES;
-  _heading.minimumScaleFactor = .6;
-  _subtitle = [UILabel new];
-  _subtitle.font = [UIFont systemFontOfSize:25 weight:UIFontWeightMedium];
-  _subtitle.textColor = UIColor.secondaryLabelColor;
+  _heading = [MPMediaBlock new];
+  _heading.isAccessibilityElement = YES;
+  _heading.accessibilityTraits = UIAccessibilityTraitHeader;
   _lanes = [NSMutableDictionary dictionary];
   _cells = [NSMutableDictionary dictionary];
   [_surface.contentView addSubview:_heading];
-  [_surface.contentView addSubview:_subtitle];
 }
 - (NSArray *)preferredFocusEnvironments {
   return _choice ? @[ _choice ] : [super preferredFocusEnvironments];
@@ -104,10 +100,10 @@ void mp_option_text(const char *text, float offset) {
     height = 305;
   }
   self.view.frame = CGRectMake(1920 - width - (sheet ? 48 : 72), sheet ? 52 : 842 - height, width, height);
-  _heading.text = model.title;
-  _subtitle.text = model.subtitle;
-  _heading.frame = CGRectMake(45, 29, width - 90, 53);
-  _subtitle.frame = CGRectMake(46, 85, width - 92, 35);
+  _heading.frame = CGRectMake(45, 28, width - 90, model.subtitle.length ? 89 : 54);
+  [_heading display:MP_VIEW_OPTION_HEADER parts:@[ model.title, model.subtitle ] artwork:nil value:0];
+  _heading.accessibilityLabel =
+      model.subtitle.length ? [NSString stringWithFormat:@"%@. %@", model.title, model.subtitle] : model.title;
   CGFloat top = model.subtitle.length ? 125 : 89;
   for (UIScrollView *lane in _lanes.allValues)
     lane.hidden = YES;
@@ -196,59 +192,28 @@ void mp_option_text(const char *text, float offset) {
                                     : enabled ? [UIColor colorWithWhite:1 alpha:marked ? .22 : .09]
                                               : UIColor.clearColor;
         style.baseForegroundColor = active ? UIColor.blackColor : UIColor.whiteColor;
-        style.contentInsets = NSDirectionalEdgeInsetsMake(5, 18, 5, 18);
-        style.attributedTitle =
-            [[NSAttributedString alloc] initWithString:name attributes:@{NSFontAttributeName : font}];
-        if (detail.length) {
-          style.attributedSubtitle =
-              [[NSAttributedString alloc] initWithString:detail
-                                              attributes:@{NSFontAttributeName : [UIFont systemFontOfSize:22]}];
-          style.titlePadding = 6;
-          style.subtitleLineBreakMode = NSLineBreakByWordWrapping;
-        }
-        style.titleAlignment =
-            across ? UIButtonConfigurationTitleAlignmentCenter : UIButtonConfigurationTitleAlignmentLeading;
         MPBitmap *bitmap = item.count > 5 ? textures[item[5]] : nil;
         uint32_t swatch = item.count > 5 ? [item[6] unsignedIntValue] : 0;
-        if (bitmap) {
-          style.image = [photo(bitmap) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-          style.imagePlacement = NSDirectionalRectEdgeTop;
-          style.imagePadding = 9;
-          if (marked)
-            style.title = [@"✓ " stringByAppendingString:name];
-        } else if (marked) {
-          style.image = [UIImage systemImageNamed:@"checkmark.circle.fill"
-                                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]];
-          style.imagePadding = 10;
-        }
-        cell.contentHorizontalAlignment =
-            across ? UIControlContentHorizontalAlignmentCenter : UIControlContentHorizontalAlignmentLeading;
         style.background.strokeColor = swatch ? rgb(swatch) : nil;
         style.background.strokeWidth = swatch ? 5 : 0;
-        BOOL source = sheet && slot == 0;
-        if (source) {
-          style.attributedTitle = nil;
-          style.attributedSubtitle = nil;
-          style.image = nil;
-        }
         cell.configuration = style;
-        if (source) {
-          if (!cell.source) {
-            cell.source = [[MPMediaBlock alloc] initWithFrame:cell.bounds];
-            cell.source.userInteractionEnabled = NO;
-            cell.source.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [cell addSubview:cell.source];
-          }
-          [cell.source display:4
+        if (!cell.source) {
+          cell.source = [[MPMediaBlock alloc] initWithFrame:cell.bounds];
+          cell.source.userInteractionEnabled = NO;
+          cell.source.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+          [cell addSubview:cell.source];
+        }
+        if (sheet && slot == 0)
+          [cell.source display:MP_VIEW_SOURCE
                          parts:@[ marked ? [@"✓ " stringByAppendingString:name] : name, detail ]
                        artwork:nil
                          value:active];
-        }
-        cell.source.hidden = !source;
-        cell.titleLabel.numberOfLines = across ? 2 : 1;
-        cell.subtitleLabel.numberOfLines = bitmap ? 3 : 6;
-        cell.titleLabel.adjustsFontSizeToFitWidth = YES;
-        cell.titleLabel.minimumScaleFactor = .7;
+        else
+          [cell.source
+              display:MP_VIEW_PLAYBACK_OPTION
+                parts:@[ name, detail, marked ? @"1" : @"0", across ? @"1" : @"0", model.columns > 2 ? @"1" : @"0" ]
+              artwork:bitmap ? photo(bitmap) : nil
+                value:active];
       }
       if (enabled && !first)
         first = cell;

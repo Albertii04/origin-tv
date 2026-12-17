@@ -1,3 +1,7 @@
+#include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 /* A question before something with a cost, in the look of the other cards (the sheets' glass). OK says yes, Back says
    no, the other keys do nothing: a key flicking through a setting must not answer it by accident. */
 #include "screens/confirmcard.h"
@@ -127,7 +131,20 @@ static void on_click(int a, int b) {
 static float ease_q(float x) {
   return x <= 0 ? 0 : x >= 1 ? 1 : 1 - powf(1 - x, 4);
 }
+#if SB_REMOTE_PAD
+static void tv_reply(int index) {
+  if (C.open && app_overlay == &confirmCard)
+    finish(index == 1 && !C.info);
+}
+#endif
 static void draw(void) {
+#if SB_REMOTE_PAD
+  if (app_overlay == &confirmCard) {
+    const char *labels[] = { C.no, C.yes };
+    if (mp_sheet(0, C.title, C.info && C.full ? C.full : C.info ? C.page : C.body, labels, C.info ? 1 : 2, 0, tv_reply))
+      return;
+  }
+#endif
   float op, dy, sc;
   if (C.open) {
     float k = ease_q((float)(app_now() - C.at) / 0.3f);

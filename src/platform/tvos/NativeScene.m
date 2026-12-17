@@ -1,7 +1,10 @@
+#import "NativeSheets.h"
+#include "core/i18n.h"
+#include "screens/confirmcard.h"
 // UIKit presentation for Origin. The screen models still own layout, account state,
 // playback and the destination of every action. No screen readback or rasterised UI.
-#include "NativeScene.h"
 #include "MPGCBoard.h"
+#include "NativeScene.h"
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/keys.h"
@@ -119,6 +122,7 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
 }
 @end
 @interface MPMediaBlock : UIView
+@property (nonatomic, readonly) UIImage *liftImage;
 - (void)display:(NSInteger)kind parts:(NSArray *)parts artwork:(UIImage *)image value:(double)value;
 @end
 @interface MPFocusButton : UIButton
@@ -130,7 +134,6 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
 @property (nonatomic, assign) BOOL usedThisFrame;
 @property (nonatomic, weak) UIImageView *art;
 @property (nonatomic, copy) NSString *faceKey;
-@property (nonatomic, strong) UIProgressView *holdProgress;
 @end
 
 @interface MPStage : UIViewController
@@ -202,6 +205,7 @@ static BOOL groupingPoster, inPreview;
 static UIView *previewSlot;
 @interface MPPreferencesController : UIViewController
 - (void)display:(NSString *)title
+       language:(NSString *)language
          active:(NSInteger)active
      categories:(NSArray *)categories
            rows:(NSArray *)rows
@@ -650,45 +654,19 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
   b.clipsToBounds = YES;
   NSString *title = b.accessibilityLabel ?: @"";
   BOOL showText = !*symbol || b.playerKind == 21 || (selected && b.bounds.size.width > 110);
-  NSString *key = [NSString stringWithFormat:@"%s/%d/%d/%d/%@", symbol, marked, selected, showText, title];
-  if (![b.faceKey isEqual:key]) {
-    b.faceKey = key;
-    UIButtonConfiguration *style = [UIButtonConfiguration filledButtonConfiguration];
-    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    style.baseBackgroundColor = selected ? UIColor.whiteColor
-                                : marked ? [UIColor colorWithRed:.25 green:.42 blue:.71 alpha:.9]
-                                         : [UIColor colorWithWhite:.25 alpha:.84];
-    style.baseForegroundColor = selected ? UIColor.blackColor : UIColor.whiteColor;
-    style.contentInsets = NSDirectionalEdgeInsetsMake(0, 5, 0, 5);
-    if (*symbol) {
-      UIImageSymbolConfiguration *size =
-          [UIImageSymbolConfiguration configurationWithPointSize:b.bounds.size.height > 90 ? 36 : 26
-                                                          weight:UIImageSymbolWeightSemibold];
-      style.image = [UIImage systemImageNamed:symbolName(symbol) ?: @"ellipsis" withConfiguration:size];
-      if (!style.image)
-        style.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:size];
-    }
-    if (showText) {
-      style.imagePadding = 12;
-      style.attributedTitle = [[NSAttributedString alloc]
-          initWithString:title
-              attributes:@{NSFontAttributeName : [UIFont systemFontOfSize:25 weight:UIFontWeightSemibold]}];
-    }
-    b.configuration = style;
-    b.titleLabel.adjustsFontSizeToFitWidth = YES;
-    b.titleLabel.minimumScaleFactor = .75;
-    b.titleLabel.numberOfLines = 1;
+  if (!b.source) {
+    b.source = [[MPMediaBlock alloc] initWithFrame:b.bounds];
+    b.source.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    b.source.userInteractionEnabled = NO;
+    [b addSubview:b.source];
   }
-  if (hold > 0) {
-    if (!b.holdProgress) {
-      b.holdProgress = [UIProgressView new];
-      b.holdProgress.progressTintColor = UIColor.systemBlueColor;
-      [b addSubview:b.holdProgress];
-    }
-    b.holdProgress.frame = CGRectMake(26, b.bounds.size.height - 13, b.bounds.size.width - 52, 5);
-    b.holdProgress.progress = hold;
-  }
-  b.holdProgress.hidden = hold <= 0;
+  [b.source display:MP_VIEW_ACTION
+              parts:@[
+                showText ? title : @"", *symbol ? (symbolName(symbol) ?: @"ellipsis") : @"", selected ? @"1" : @"0",
+                marked ? @"1" : @"0", b.bounds.size.height > 90 ? @"1" : @"0"
+              ]
+            artwork:nil
+              value:hold];
 }
 
 #include "NativeOptions.inc"
@@ -703,12 +681,99 @@ int mp_detail_block(int kind, float x, float y, float width, float height, const
   for (int i = 0; i < count; i++)
     [parts addObject:mpString(fields[i])];
   MPBitmap *bitmap = texture ? textures[@(texture)] : nil;
+  v.layer.cornerRadius = 0;
   [v display:kind parts:parts artwork:bitmap ? photo(bitmap) : nil value:value];
   return 1;
 }
 
+int mp_tabs(float y, float height, const MPTab *tabs, int count, int focused) {
+  if (!drawing())
+    return 0;
+  MPMediaBlock *bar = (MPMediaBlock *)part(MPMediaBlock.class, frame(0, y, 1920, height), gfx_opacity_now());
+  if (!bar)
+    return 1;
+  NSMutableArray *fields = [NSMutableArray arrayWithCapacity:count * 5];
+  for (int i = 0; i < count; ++i) {
+    MPTab t = tabs[i];
+    [fields addObjectsFromArray:@[
+      mpString(t.label), mpString(t.symbol), @(t.x).stringValue, @(t.width).stringValue, t.current ? @"1" : @"0"
+    ]];
+  }
+  [bar display:MP_VIEW_TABS parts:fields artwork:nil value:focused];
+  return 1;
+}
+void mp_program(UIImage *background, NSArray *fields, BOOL focused, float x, float y, float w, float h) {
+  if (!drawing())
+    return;
+  MPMediaBlock *v = (MPMediaBlock *)part(MPMediaBlock.class, frame(x, y, w, h), gfx_opacity_now());
+  v.layer.cornerRadius = 0;
+  [v display:MP_VIEW_PROGRAM parts:fields artwork:background value:focused];
+}
+void mp_provider_tile(UIImage *photo, NSString *name, BOOL chosen, BOOL focused, float x, float y, float w, float h) {
+  if (!drawing())
+    return;
+  MPMediaBlock *v = (MPMediaBlock *)part(MPMediaBlock.class, frame(x, y, w, h), gfx_opacity_now());
+  v.layer.cornerRadius = 19;
+  v.clipsToBounds = YES;
+  [v display:MP_VIEW_PROVIDER parts:@[ name ?: @"", chosen ? @"1" : @"0" ] artwork:photo value:focused];
+}
+
+static MPSheetController *sheet;
+static NSArray *sheetData, *shownSheet;
+static MPSheetChoice sheetChoice;
+static Screen *sheetOwner;
+int mp_sheet(int menu, const char *title, const char *body, const char *const *labels, int count, int initial,
+             MPSheetChoice select) {
+  if (!drawing() || !app_overlay || !count || systemTyping)
+    return 0;
+  NSMutableArray *choices = [NSMutableArray arrayWithCapacity:count];
+  for (int i = 0; i < count; ++i)
+    [choices addObject:mpString(labels[i])];
+  sheetData = @[ mpString(title), mpString(body), choices, @(menu), @(initial) ];
+  sheetChoice = select;
+  sheetOwner = app_overlay;
+  return 1;
+}
+static void commitSheet(MPStage *owner) {
+  if (sheetData == shownSheet || [sheetData isEqual:shownSheet])
+    return;
+  if (sheet) {
+    [sheet willMoveToParentViewController:nil];
+    [sheet.view removeFromSuperview];
+    [sheet removeFromParentViewController];
+    sheet = nil;
+  }
+  shownSheet = sheetData;
+  if (sheetData) {
+    sheet = [MPSheetController new];
+    __weak MPSheetController *source = sheet;
+    [owner addChildViewController:sheet];
+    sheet.view.frame = owner.view.bounds;
+    sheet.view.layer.zPosition = 20000;
+    [sheet display:sheetData[0]
+          subtitle:sheetData[1]
+           choices:sheetData[2]
+              menu:[sheetData[3] boolValue]
+           initial:[sheetData[4] integerValue]
+            choose:^(int32_t i) {
+              if (!source || sheet != source || !sheetChoice || sheetOwner != app_overlay)
+                return;
+              app_touch();
+              MPSheetChoice action = sheetChoice;
+              sheetChoice = NULL;
+              action(i);
+            }];
+    [owner.view addSubview:sheet.view];
+    [sheet didMoveToParentViewController:owner];
+  }
+  preferences.view.userInteractionEnabled = !sheet;
+  preferences.view.accessibilityElementsHidden = sheet != nil;
+  [owner setNeedsFocusUpdate];
+}
+
 int mp_settings(const char *title, int active, const char *hint, float height) {
-  if (!drawing() || app_overlay || saver_covers() || player_open() || topNav.active || systemTyping)
+  if (!drawing() || (app_overlay && app_overlay != &confirmCard) || saver_covers() || player_open() || topNav.active ||
+      systemTyping)
     return 0;
   settingsPage =
       [@[ mpString(title), @(active), [NSMutableArray array], [NSMutableArray array], mpString(hint), @(height) ]
@@ -744,7 +809,7 @@ static void commitPreferences(MPStage *owner) {
   if (!preferences) {
     preferences = [MPPreferencesController new];
     [owner addChildViewController:preferences];
-    preferences.view.frame = CGRectMake(0, 125, 1920, 955);
+    preferences.view.frame = owner.view.bounds;
     preferences.view.backgroundColor = UIColor.clearColor;
     preferences.view.layer.zPosition = 15000;
     [owner.view addSubview:preferences.view];
@@ -752,6 +817,7 @@ static void commitPreferences(MPStage *owner) {
   }
   CGFloat height = [settingsPage[5] doubleValue];
   [preferences display:settingsPage[0]
+              language:mpString(i18n_lang())
                 active:[settingsPage[1] integerValue]
             categories:settingsPage[2]
                   rows:settingsPage[3]
@@ -762,6 +828,8 @@ static void commitPreferences(MPStage *owner) {
                    const int keys[] = {K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK};
                    if (preferences && SCR == SCR_SET && !app_overlay && i >= 0 && i < 6)
                      step(keys[i]);
+                   else if (preferences && i >= 10000)
+                     tv_preferences_input(i);
                  }];
 }
 
@@ -862,12 +930,23 @@ static void finishTimeline(void) {
                                            object:nil];
 }
 - (NSArray *)preferredFocusEnvironments {
+  if (sheet)
+    return @[ sheet ];
   if (preferences)
     return @[ preferences ];
   return _preferred ? @[ _preferred ] : [super preferredFocusEnvironments];
 }
 - (void)boundary:(NSNotification *)note {
   UIFocusUpdateContext *ctx = note.userInfo[UIFocusUpdateContextKey];
+  if (preferences && !sheet && !app_overlay && !systemTyping && !self.presentedViewController &&
+      [ctx.previouslyFocusedView isDescendantOfView:preferences.view]) {
+    // Let List own vertical focus. Keep the remote shortcuts when no
+    // horizontal neighbour exists, including quick changes to a setting.
+    int key = direction(ctx.focusHeading);
+    if (key == K_LEFT || key == K_RIGHT)
+      step(key);
+    return;
+  }
   if (!_synchronizing && mp_scene_visible() && [ctx.previouslyFocusedView isKindOfClass:MPFocusButton.class])
     step(direction(ctx.focusHeading));
 }
@@ -929,9 +1008,9 @@ static void finishTimeline(void) {
   if (active || (!_preferred && !hit.nav))
     _preferred = button;
   if (hit.nav && hit.a == NAV_SET)
-    label = @"Perfil";
+    label = mpString(T("Profiles"));
   if (hit.nav && hit.a == NAV_SEARCH)
-    label = @"Buscar";
+    label = mpString(T("Search"));
   if (!label.length && SCR != SCR_LOGIN) {
     for (int i = nodeCount - 1; i >= 0; i--) {
       UILabel *v = _pool[i];
@@ -939,48 +1018,6 @@ static void finishTimeline(void) {
         label = v.text;
         break;
       }
-    }
-  }
-  if (hit.focus == mpgc_header_focus) {
-    UILabel *caption = [button viewWithTag:101];
-    if (!caption) {
-      caption = [UILabel new];
-      caption.tag = 101;
-      caption.textAlignment = NSTextAlignmentCenter;
-      caption.font = [UIFont systemFontOfSize:28 weight:UIFontWeightMedium];
-      caption.adjustsFontSizeToFitWidth = YES;
-      caption.minimumScaleFactor = .80;
-      caption.isAccessibilityElement = NO;
-      [button addSubview:caption];
-      button.layer.cornerRadius = 30;
-      if (!hit.a) {
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
-        icon.tag = 102;
-        icon.contentMode = UIViewContentModeScaleAspectFit;
-        [button addSubview:icon];
-      }
-    }
-    caption.text = label;
-    caption.textColor = active ? UIColor.blackColor : UIColor.whiteColor;
-    UIColor *next = active ? UIColor.whiteColor : UIColor.clearColor;
-    if (![button.backgroundColor isEqual:next]) {
-      if (!UIAccessibilityIsReduceMotionEnabled()) {
-        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
-        fade.fromValue = (__bridge id)(button.layer.presentationLayer ?: button.layer).backgroundColor;
-        fade.toValue = (__bridge id)next.CGColor;
-        fade.duration = .2;
-        [button.layer addAnimation:fade forKey:@"focusFill"];
-      }
-      button.backgroundColor = next;
-    }
-    caption.frame = CGRectInset(button.bounds, 10, 0);
-    if (!hit.a) {
-      CGFloat width = MIN(button.bounds.size.width - 58, ceil(caption.intrinsicContentSize.width));
-      CGFloat x = floor((button.bounds.size.width - 38 - width) / 2);
-      UIView *icon = [button viewWithTag:102];
-      icon.frame = CGRectMake(x, 16, 28, 28);
-      icon.tintColor = caption.textColor;
-      caption.frame = CGRectMake(x + 38, 0, width, 60);
     }
   }
   button.accessibilityLabel = label.length ? label : nil;
@@ -1013,6 +1050,7 @@ static void finishTimeline(void) {
     self.view.layer.mask = nil;
   BOOL creatingSettings = settingsPage && !preferences;
   commitPreferences(self);
+  commitSheet(self);
   MPFocusButton *old = _preferred;
   _preferred = nil;
   for (MPFocusButton *b in _controls)
@@ -1029,7 +1067,7 @@ static void finishTimeline(void) {
       if (t->styled)
         styleAction(btn, t->symbol, NO, t->hold, t->opacity, !t->disabled);
     }
-  } else if (!preferences && !saver_covers()) {
+  } else if (!sheet && !preferences && !saver_covers()) {
     for (int i = optionFrame ? 0 : modalStart; i < hit_count(); i++) {
       const Hit *hit = mp_hit(i);
       if (!hit || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
@@ -1065,7 +1103,7 @@ static void finishTimeline(void) {
         _preferred = b;
         break;
       }
-  if (!preferences && (!_preferred || !_preferred.userInteractionEnabled))
+  if (!sheet && !preferences && (!_preferred || !_preferred.userInteractionEnabled))
     [self button:CGRectMake(740, 480, 440, 120)
              hit:(Hit){0}
             kind:-1
@@ -1098,9 +1136,13 @@ static void finishTimeline(void) {
     if (!cinematic && !b.playerKind && !b.binding.nav && b.bounds.size.height > 96 &&
         !CGRectIntersectsRect(b.frame, hole) && !UIAccessibilityIsReduceMotionEnabled()) {
       for (int j = nodeCount - 1; j >= 0; j--) {
-        UIImageView *v = _pool[j];
-        if (v.superview == self.poster || ![v isKindOfClass:UIImageView.class] ||
-            v.image.renderingMode == UIImageRenderingModeAlwaysTemplate || v.alpha < .85 || v.hidden)
+        UIView *v = _pool[j];
+        if (v.superview == self.poster || v.alpha < .85 || v.hidden)
+          continue;
+        UIImage *photo = [v isKindOfClass:UIImageView.class]    ? ((UIImageView *)v).image
+                         : [v isKindOfClass:MPMediaBlock.class] ? ((MPMediaBlock *)v).liftImage
+                                                                : nil;
+        if (!photo || photo.renderingMode == UIImageRenderingModeAlwaysTemplate)
           continue;
         CGRect f = v.frame;
         if (!CGRectContainsPoint(b.frame, v.center) || f.size.width < .67 * b.bounds.size.width ||
@@ -1117,10 +1159,13 @@ static void finishTimeline(void) {
         art.hidden = NO;
         art.bounds = (CGRect){CGPointZero, f.size};
         art.center = CGPointMake(v.center.x - b.frame.origin.x, v.center.y - b.frame.origin.y);
-        if (art.image != v.image)
-          art.image = v.image;
+        if (art.image != photo)
+          art.image = photo;
         art.layer.contentsRect = v.layer.contentsRect;
         art.layer.cornerRadius = v.layer.cornerRadius;
+        BOOL brand = v.layer.cornerRadius == 19 && [v isKindOfClass:MPMediaBlock.class];
+        art.layer.borderWidth = brand && b.selectedByModel ? 5 : 0;
+        art.layer.borderColor = UIColor.whiteColor.CGColor;
         art.clipsToBounds = v.clipsToBounds;
         v.hidden = YES;
         b.layer.zPosition = j + .2;
@@ -1133,6 +1178,8 @@ static void finishTimeline(void) {
       art.image = nil;
     }
   }
+  if (sheet)
+    return;
   if (preferences) {
     if (creatingSettings)
       [self setNeedsFocusUpdate];
@@ -1161,7 +1208,9 @@ void mp_scene_stop(void) {
   }
   optionFrame = nil;
   settingsPage = nil;
+  sheetData = nil;
   commitPreferences(stage);
+  commitSheet(stage);
   commitOptions(stage);
   timelineUsed = NO;
   [timeline willMoveToParentViewController:nil];
@@ -1197,6 +1246,7 @@ void mp_scene_begin(void) {
   stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
   groupingPoster = inPreview = NO;
   settingsPage = nil;
+  sheetData = nil;
   timelineUsed = NO;
   recording = YES;
   optionFrame = nil;

@@ -30,6 +30,7 @@ link_app() {
   local swift_dir
   swift_dir="$(dirname "$(xcrun -f swiftc)")/../lib/swift/$SDKNAME"
   xcrun --sdk "$SDKNAME" swiftc -parse-as-library -target "$TRIPLE" -sdk "$SYSROOT" -O \
+    -import-objc-header "$ROOT/src/platform/tvos/ViewKinds.h" \
     -module-name MPGCTV -whole-module-optimization -emit-object "$ROOT"/src/platform/tvos/*.swift -o "$B/Swift.o"
   $CXX $OPT -o "$B/Origin" "$B/Swift.o" -L"$swift_dir" -L"$SYSROOT/usr/lib/swift" -Wl,-rpath,/usr/lib/swift "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $LIBS -Wl,-dead_strip \
     -Wl,-headerpad_max_install_names

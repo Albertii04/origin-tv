@@ -23,7 +23,7 @@ strings "$bin" | grep -Fx MPFocusButton
 strings "$bin" | grep -Fx MPStage
 strings "$bin" | grep -Fx MPOptionController
 otool -L "$bin" | grep SwiftUI.framework
-for symbol in MPMediaBlock MPPreferencesController MPTimelineController videotoolbox-copy; do
+for symbol in MPMediaBlock MPPreferencesController MPSheetController MPTimelineController videotoolbox-copy; do
   strings "$bin" | grep -Fx "$symbol"
 done
 if strings "$bin" | grep -E 'MP_QA|QA42|https://test\.invalid/' >/dev/null; then

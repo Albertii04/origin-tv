@@ -1,6 +1,7 @@
 #include "platform/tvos/remote.h"
 #if SB_REMOTE_PAD
 #include "platform/tvos/MPGCBoard.h"
+#include "platform/tvos/NativeScene.h"
 #endif
 #include "core/app.h"
 #include "platform/plat.h"
@@ -1148,6 +1149,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
 #if SB_REMOTE_PAD
+  if (SCR == SCR_SET && !topNav.active)
+    return;
   if (mpgc_in_provider()) {
     mpgc_header();
     return;
@@ -1164,10 +1167,17 @@ void topnav_draw(void) {
   int rtl = app_rtl();
   if (!signin && pg < 0.3f) {
     for (int i = 0; i <= NAV_LIB; i++)
-      if (chipOn(i))
+      if (chipOn(i)) {
         hit_add_nav(topNav.chipX[i], BAR_Y - BAR_H / 2, topNav.chipW[i], BAR_H, chip_focus, chip_act, i, 0);
+#if SB_REMOTE_PAD
+        mp_binding(chipFocused(i), i == NAV_SEARCH ? T("Search") : chipLabel(i));
+#endif
+      }
     hit_add_nav(rtl ? topNav.chipX[NAV_SET] - 34 : topNav.chipX[NAV_SET], BAR_Y - 30, PIC_D + 34, BAR_H, chip_focus,
                 chip_act, NAV_SET, 0); /* the picture and its caret: one target */
+#if SB_REMOTE_PAD
+    mp_binding(chipFocused(NAV_SET), T("Profiles"));
+#endif
   }
   float rv = ease_apply(EASE_CSS_EASE, app_reveal_x(0, 0.4f)) * (1 - pg);
   if (rv < 1)
@@ -1184,8 +1194,22 @@ void topnav_draw(void) {
   } /* rows under the bar: a soft dark fade at the top keeps the words readable (none over the billboard at rest) */
   float nx = nudge_x(&topNav.nudge), ny = nudge_y(&topNav.nudge);
   if (!signin) {
-    /* the page you are on: a dark grey pill */
-    static Tween mk[NAV_LIB + 1];
+#if SB_REMOTE_PAD
+    MPTab tabs[NAV_LIB + 1];
+    int count = 0, focused = -1;
+    for (int i = 0; i <= NAV_LIB; i++) {
+      if (!chipOn(i))
+        continue;
+      if (chipFocused(i))
+        focused = count;
+      tabs[count++] = (MPTab){ i == NAV_SEARCH ? "" : chipLabel(i), i == NAV_SEARCH ? "magnifyingglass" : "",
+                               topNav.chipX[i], topNav.chipW[i], chipCur(i) && !topNav.active };
+    }
+    if (!mp_tabs(BAR_Y - BAR_H / 2, BAR_H, tabs, count, focused))
+#endif
+    {
+      /* the page you are on: a dark grey pill */
+      static Tween mk[NAV_LIB + 1];
 #if !SB_PRECISE_POINTER_NAV
     static Tween em[NAV_LIB + 1];
 #endif
@@ -1237,6 +1261,7 @@ void topnav_draw(void) {
       if (f)
         gfx_offset_pop();
 #endif
+    }
     }
     /* the start: a notice out of the picture, then the picture, its caret and (an update waiting) a dot */
     float px = topNav.chipX[NAV_SET], py = BAR_Y - PIC_D / 2, nk = update_dot_hide();

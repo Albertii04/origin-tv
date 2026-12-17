@@ -446,17 +446,31 @@ static void draw(void) {
     int n = tile_count();
     float D = n <= 5 ? 190 : 140, G = n <= 5 ? 64 : 40, W = n * D + (n - 1) * G, x = SB_W / 2 - W / 2,
           y = SB_H / 2 - D / 2 - 30;
-    text_draw(T("Who\xe2\x80\x99s watching?"), SB_W / 2, y - 150, 56, 600, WHITE_A(255), -0.4f, 0, ALIGN_CENTER);
+#if SB_REMOTE_PAD
+    if (!mp_detail_block(MP_VIEW_HEADING, 100, y - 150, SB_W - 200, 80,
+                         (const char *[]){ T("Who\xe2\x80\x99s watching?"), "1" }, 2, 0, 56))
+#endif
+      text_draw(T("Who\xe2\x80\x99s watching?"), SB_W / 2, y - 150, 56, 600, WHITE_A(255), -0.4f, 0, ALIGN_CENTER);
     for (int i = 0; i < n; i++) {
       NvProfile p;
       int real = prof_get(i, &p);
       float px = app_rtl() ? x + W - D - i * (D + G) : x + i * (D + G);
-      if (real)
-        disc(px, y, D, p.color, p.name, p.avatar, P.foc[i], p.pin);
-      else
-        add_tile(px, y, D, P.foc[i]);
+#if SB_REMOTE_PAD
+      char color[16];
+      snprintf(color, sizeof color, "%u", real ? (unsigned)p.color : 0);
+      const char *fields[] = { real ? p.name : T("Add profile"), color, real && p.pin ? T("PIN") : "",
+                               real ? "0" : "1" };
+      GLuint art = real && *p.avatar ? img_get_shaped(p.avatar, (int)D, (int)D, D * .14f, 1) : 0;
+      if (!mp_detail_block(MP_VIEW_PROFILE, px - 20, y - 14, D + 40, D + 140, fields, 4, art, P.foc[i]))
+#endif
+      {
+        if (real)
+          disc(px, y, D, p.color, p.name, p.avatar, P.foc[i], p.pin);
+        else
+          add_tile(px, y, D, P.foc[i]);
+      }
       if (P.open)
-        hit_control(P.idx == i, real ? p.name : NULL, px, y, D, D, h_foc, h_act, i, 0);
+        hit_control(P.idx == i, real ? p.name : T("Add profile"), px, y, D, D, h_foc, h_act, i, 0);
     }
   } else {
     static const char *const L[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK" };
@@ -479,9 +493,14 @@ static void draw(void) {
     for (int i = 0; i < 12; i++) {
       float x = x0 + (i % 3) * (KW + G), y = y0 + (i / 3) * (KH + G);
       int foc = ph ? touch_pressed(h_foc, h_act, i, 0) : i == P.pad;
-      gfx_rrect(x, y, KW, KH, 20 * K, foc ? WHITE_A(240) : WHITE_A(26));
-      text_draw(L[i], x + KW / 2, y + KH / 2 - text_line_height((int)(36 * K)) / 2, (int)(36 * K), 700,
-                foc ? RGB(10, 10, 16) : WHITE_A(235), 0, 0, ALIGN_CENTER);
+#if SB_REMOTE_PAD
+      if (!mp_detail_block(MP_VIEW_ACCOUNT, x, y, KW, KH, (const char *[]){ L[i], "key", "0" }, 3, 0, foc))
+#endif
+      {
+        gfx_rrect(x, y, KW, KH, 20 * K, foc ? WHITE_A(240) : WHITE_A(26));
+        text_draw(L[i], x + KW / 2, y + KH / 2 - text_line_height((int)(36 * K)) / 2, (int)(36 * K), 700,
+                  foc ? RGB(10, 10, 16) : WHITE_A(235), 0, 0, ALIGN_CENTER);
+      }
       if (P.open)
         hit_control(foc, L[i], x, y, KW, KH, h_foc, h_act, i, 0);
     }

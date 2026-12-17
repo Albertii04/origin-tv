@@ -1,4 +1,7 @@
 #include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+extern int gfx_in_target(void);
+#endif
 /* The title page: cover art, logo, meta, the facts, the synopsis and the faces, the buttons, seasons and episodes.
    Buttons + seasons + episodes are one block that slides up over the synopsis as you go down. */
 #ifndef SB_WINDOWED
@@ -2168,8 +2171,11 @@ static void draw_ep(int i, float x, float y) {
     GLuint art = t;
     if (!art && DC.fb[0])
       art = img_get_shaped(DC.fb, (int)TW, (int)TH, 18, 1);
-    const char *fields[] = {r->title, r->info, r->ov, unrel ? r->tag : "", t ? "" : "fallback"};
-    if (mp_detail_block(w ? 3 : 2, x, y, TW, TH + 210, fields, 5, art, r->res ? D.resPct : 0))
+    const char *fields[] = {
+      r->title, r->info, r->ov, unrel ? r->tag : "", t ? "" : "fallback", D.zone == 2 && i == D.epIdx ? "1" : "0"
+    };
+    if (mp_detail_block(w ? MP_VIEW_WATCHED : MP_VIEW_EPISODE, x, y, TW, TH + 210, fields, 6, art,
+                        r->res ? D.resPct : 0))
       return;
   }
 #endif
@@ -2395,7 +2401,10 @@ static void draw(void) {
       {
         char sk[80];
         snprintf(sk, sizeof sk, "logo:%s", ID());
-        sx_image(sk, t, rtl ? lx - w : lx, y, w, h, 0, WHITE_A((int)(255 * la)), 0, 0, 1, 1);
+#if SB_REMOTE_PAD
+        if (!mp_detail_block(MP_VIEW_ARTWORK, rtl ? lx - w : lx, y, w, h, NULL, 0, t, la))
+#endif
+          sx_image(sk, t, rtl ? lx - w : lx, y, w, h, 0, WHITE_A((int)(255 * la)), 0, 0, 1, 1);
       }
       y += h;
       drewLogo = 1;
@@ -2409,7 +2418,13 @@ static void draw(void) {
   if (!drewLogo) {
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", ID());
-    int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f);
+    int n;
+#if SB_REMOTE_PAD
+    if (!rtl && mp_detail_block(MP_VIEW_TITLE, lx, y, W * 0.7f, nameH, (const char *[]){ DC.name }, 1, 0, 0))
+      n = DC.nameN ? DC.nameN : 1;
+    else
+#endif
+      n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f);
     y += n * 78 * 1.04f;
   }
   y += 22;
@@ -2424,7 +2439,7 @@ static void draw(void) {
   }
   const char *facts[] = {meta, D.facts[0], D.facts[1]};
   float header = text_line_height(27) + (D.nfacts ? 12 + text_line_height(24) : 0);
-  if (!rtl && mp_detail_block(0, lx, y, W * .76f, header + 6, facts, 3, 0, 0))
+  if (!rtl && mp_detail_block(MP_VIEW_INFO, lx, y, W * .76f, header + 6, facts, 3, 0, 0))
     y += header;
   else
 #endif
@@ -2458,7 +2473,7 @@ static void draw(void) {
     float dh = DC.descH;
     if (*desc) {
 #if SB_REMOTE_PAD
-      if (rtl || !mp_detail_block(1, lx, yy + 22, W * .68f, dh + 4, &desc, 1, 0, 0))
+      if (rtl || !mp_detail_block(MP_VIEW_SYNOPSIS, lx, yy + 22, W * .68f, dh + 4, &desc, 1, 0, 0))
 #endif
         text_draw_wrapped(desc, lx, yy + 22 + (DESC_LH - text_line_height(28)) / 2, W * 0.68f, 3, 28, 400, WHITE_A(219),
                         0, al, DESC_LH);
@@ -2500,29 +2515,39 @@ static void draw(void) {
           unsigned long long lk = lift_key(D.ppl, i);
           if (FK[i] < 0.999f)
             gfx_opacity_push(FK[i]);
-          lift_begin(lk, pass, 0, fx, fy, 124, 124, 62);
+
           int failed = p->img[0] && img_shaped_failed(p->img, 124, 124, 62, 2);
           GLuint t = p->img[0] && !failed ? img_get_shaped(p->img, 124, 124, 62, 2) : 0;
-          if (p->settled && (!p->img[0] || failed))
-            face_none(fx, fy);
-          else if (p->a.v < 0.999f || !t || ph_hold())
-            face_wait(fx + 62, fy + 62);
-          if (t && !ph_hold()) {
-            if (!p->a.on && p->a.to < 1)
-              tween_to(&p->a, 1, 0.3f, EASE_IN_OUT); /* the photo fades in */
-            gfx_image(t, fx, fy, 124, 124, 0, WHITE_A((int)(255 * p->a.v)), 0, 0, 1, 1);
+#if SB_REMOTE_PAD
+          if (!mp_detail_block(MP_VIEW_CREDIT, fx - 8, fy, 140, 202, (const char *[]){ p->name }, 1, ph_hold() ? 0 : t,
+                               pass))
+#endif
+          {
+            lift_begin(lk, pass, 0, fx, fy, 124, 124, 62);
+            if (p->settled && (!p->img[0] || failed))
+              face_none(fx, fy);
+            else if (p->a.v < 0.999f || !t || ph_hold())
+              face_wait(fx + 62, fy + 62);
+            if (t && !ph_hold()) {
+              if (!p->a.on && p->a.to < 1)
+                tween_to(&p->a, 1, 0.3f, EASE_IN_OUT); /* the photo fades in */
+              gfx_image(t, fx, fy, 124, 124, 0, WHITE_A((int)(255 * p->a.v)), 0, 0, 1, 1);
+            }
+            lift_end(lk, fx, fy, 124, 124, 62);
           }
-          lift_end(lk, fx, fy, 124, 124, 62);
           if (FK[i] < 0.999f)
             gfx_opacity_pop();
           if (D.col < 1)
             hit_control(D.zone == 3 && D.pIdx == i, p->name, PX(i), py, 140, 124 + 12 + 58, ppl_focus, NULL, i, 0);
         }
-      for (int i = 0; i < D.nppl; i++) {
-        float ny_ = 0;
-        text_draw_wrapped(D.ppl[i].name, PX(i) + 70 + NX(i), py + 124 + 12 + NY(i) + ny_, 140, 2, 24, 600,
-                          i == pf ? WHITE_A((int)(255 * FK[i])) : WHITE_A((int)(219 * FK[i])), 0, ALIGN_CENTER, 29);
-      }
+#if SB_REMOTE_PAD
+      if (gfx_in_target())
+#endif
+        for (int i = 0; i < D.nppl; i++) {
+          float ny_ = 0;
+          text_draw_wrapped(D.ppl[i].name, PX(i) + 70 + NX(i), py + 124 + 12 + NY(i) + ny_, 140, 2, 24, 600,
+                            i == pf ? WHITE_A((int)(255 * FK[i])) : WHITE_A((int)(219 * FK[i])), 0, ALIGN_CENTER, 29);
+        }
 
 #undef PX
 #undef NX

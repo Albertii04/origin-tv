@@ -1,3 +1,7 @@
+#include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 /* The profile menu (3.0.0): Netflix's own, a small dark card that grows out of the bar's profile picture (the picture
    stays where it is and becomes the card's first row). Rows: the profile in use ("Switch profiles": the full chooser,
    with Add profile and the PINs), the other profiles (one press switches; a PIN asks first), then Settings, Share logs
@@ -205,6 +209,14 @@ static void pic(const NvProfile *p, float x, float y) {
     ini[0] -= 32;
   text_draw(ini, x + PIC_D / 2, y + PIC_D / 2 - text_line_height(24) / 2.0f, 24, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
 }
+#if SB_REMOTE_PAD
+static void tv_profile_select(int i) {
+  if (i < 0)
+    close_to_search();
+  else if (i < count())
+    h_act(i, 0);
+}
+#endif
 static void draw(void) {
   float a = PP.a.v;
   if (a <= 0.001f)
@@ -213,6 +225,19 @@ static void draw(void) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, at[MAXP], np = profile_rows(at), nuv = nuvio();
   static const char *const ic[3] = { "nav_set", "set_logs", "set_out" };
   const char *lb[3] = { T("Settings"), T("Share logs"), T("Exit") };
+#if SB_REMOTE_PAD
+  if (live()) {
+    const char *labels[MAXP + 3];
+    NvProfile users[MAXP];
+    for (int i = 0; i < np; ++i)
+      labels[i] = prof_get(at[i], &users[i]) ? users[i].name : T("Switch profiles");
+    for (int i = 0; i < 3; ++i)
+      labels[np + i] = i == R_SET && update_avail() ? T("Update available") : lb[i];
+    if (mp_sheet(1, T("Profiles"), "", labels, np + 3, PP.idx, tv_profile_select))
+      return;
+  } else if (!PP.open)
+    return;
+#endif
   /* its size: the rows' words decide the width (never narrower than 380), their number the height */
   float tw = 0, upd = update_avail() ? 18 + text_width(T("Update available"), 20, 500, 0) : 0;
   for (int i = 0; i < 3; i++) {

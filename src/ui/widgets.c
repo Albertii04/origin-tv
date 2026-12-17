@@ -1,4 +1,7 @@
 #include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "core/fillstat.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -552,6 +555,13 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
   if (fill_on() && (!tex || gfx_tex_fade(tex) < 1))
     fill_why(!loadArt && !tex ? (img_why_shaped(src, (int)w, (int)h, r, fit) & ~15) | 3
                               : img_why_shaped(src, (int)w, (int)h, r, fit));
+#if SB_REMOTE_PAD
+  if (tex && fit != FIT_CONTAIN && !ph_hold() && gfx_tex_fade(tex) >= 1 &&
+      mp_detail_block(MP_VIEW_ARTWORK, x, y, w, h, NULL, 0, tex, 1)) {
+    *shown = 1;
+    return;
+  }
+#endif
   if (tex && !wide && cardKey[0] && !ph_hold() && gfx_tex_fade(tex) >= 1) {
     sx_image(cardKey, tex, x, y, w, h, 0, WHITE_A(255), 0, 0, 1, 1);
     *shown = 1;
@@ -677,6 +687,12 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
   if (shown < 0)
     text_draw_wrapped(it->name[0] ? it->name : it->id, app_rtl() ? x + w - 16 : x + 16, y + 16, w - 32, 6, 28, 400,
                       WHITE_A(230), 0, ALIGN_START, 28 * 1.3f); /* the title shows only when the art failed */
+#if SB_REMOTE_PAD
+  if (wide && mp_detail_block(MP_VIEW_CAPTION, x, y, w, h, (const char *[]){ cp->lbl, cp->left }, 2, 0, it->progress)) {
+    gfx_clip_pop();
+    return shown;
+  }
+#endif
   if (label && !wide) {
     float lh = text_line_height(25), gh = 34 + lh + 13;
     gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(235));

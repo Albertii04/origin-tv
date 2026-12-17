@@ -1,4 +1,5 @@
 #pragma once
+#include "ViewKinds.h"
 #include <stdint.h>
 
 // Main-thread contract between the portable screen models and the Apple TV view hierarchy.
@@ -22,6 +23,12 @@ int mp_shape(float x, float y, float w, float h, float radius, uint32_t start, u
 int mp_text(const char *text, float x, float y, float width, float height, float px, int weight, uint32_t color,
             float tracking, int align);
 void mp_cutout(float x, float y, float w, float h, float radius, float opacity);
+typedef struct {
+  const char *label, *symbol;
+  float x, width;
+  int current;
+} MPTab;
+int mp_tabs(float y, float height, const MPTab *tabs, int count, int focused);
 void mp_binding(int selected, const char *label);
 void mp_player_target(float x, float y, float w, float h, int kind, int index, int selected, const char *label);
 
@@ -42,9 +49,13 @@ void mp_option(int column, const char *label, const char *detail, int active, in
 void mp_option_art(int column, unsigned texture, uint32_t swatch);
 void mp_option_text(const char *text, float offset);
 
+typedef void (*MPSheetChoice)(int index);
+int mp_sheet(int menu, const char *title, const char *body, const char *const *labels, int count, int initial,
+             MPSheetChoice select);
 int mp_settings(const char *title, int active, const char *hint, float preview_height);
 void mp_setting_row(int id, const char *title, const char *detail, const char *value, const char *icon, int style);
 void mp_settings_end(void);
+void tv_preferences_input(int token);
 
 int mp_av_load(const char *url, const char *title, double at);
 int mp_av_event(void);

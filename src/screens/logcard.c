@@ -162,6 +162,20 @@ static void draw(void) {
   sglass_draw(&glass, x, y, CW, CH, 32);
   gfx_ring(x, y, CW, CH, 32, 1, WHITE_A(22));
   float ty = y + P;
+#if SB_REMOTE_PAD
+  const char *fields[] = { T("Share logs"), C.state == -1 ? C.err : T("Scan the code and describe the issue."),
+                           T("Log code"), C.out, C.state == -1 ? C.why : C.where };
+  if (!rtl &&
+      mp_detail_block(MP_VIEW_DIAGNOSTIC, tx, ty, C.state == -1 ? CW - 2 * P : tw, CH - P, fields, 5, 0, C.state)) {
+    if (C.state == 1)
+      qr_draw(C.url, qx, qy, QS, 28, 26);
+    key_hint(x + P, y + CH - P + 6, K_OK, T("Close"), WHITE_A(200), 0);
+    gfx_scale_pop();
+    gfx_offset_pop();
+    gfx_opacity_pop();
+    return;
+  }
+#endif
   text_draw(T("Share logs"), tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 14;
   float plh = 26 * 1.4f;

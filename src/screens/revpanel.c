@@ -984,9 +984,6 @@ float revpanel_draw_score(float x, float y, float w, float score, const char *sr
   }
   char s[16], vs[64];
   snprintf(s, sizeof s, "%.1f", score);
-  float nw = text_draw(s, sx, y - 10, 72, 800, WHITE_A(255), -2.0f, 0, al);
-  text_draw("/10", rtl ? sx - nw - 6 : sx + nw + 6, y + 30, 24, 700, WHITE_A(120), 0, 0, al); /* (out of what) */
-  float bdw = revpanel_badge(sx, y + 72, 28, src, score / 10, rtl) + 10;
   {
     char c[16];
     compact(votes, c, sizeof c);
@@ -995,6 +992,25 @@ float revpanel_draw_score(float x, float y, float w, float score, const char *sr
     else
       snprintf(vs, sizeof vs, "%s", src);
   }
+#if SB_REMOTE_PAD
+  if (!rtl) {
+    char counts[10][16];
+    const char *fields[13] = { s, src, votes > 0 ? vs : "" };
+    int sum = 0;
+    for (int i = 0; i < 10; ++i) {
+      int n = dist ? dist[9 - i] : 0;
+      sum += n;
+      snprintf(counts[i], sizeof counts[i], "%d", n);
+      fields[i + 3] = counts[i];
+    }
+    float height = sum > 0 ? 148 : 110;
+    if (mp_detail_block(MP_VIEW_RATINGS, x, y, w, height, fields, 13, 0, sum))
+      return height;
+  }
+#endif
+  float nw = text_draw(s, sx, y - 10, 72, 800, WHITE_A(255), -2.0f, 0, al);
+  text_draw("/10", rtl ? sx - nw - 6 : sx + nw + 6, y + 30, 24, 700, WHITE_A(120), 0, 0, al); /* (out of what) */
+  float bdw = revpanel_badge(sx, y + 72, 28, src, score / 10, rtl) + 10;
   text_draw(vs, rtl ? sx - bdw : sx + bdw, y + 72 + (28 - text_line_height(20)) / 2, 20, 500, WHITE_A(150), 0,
             SW + 40 - bdw, al);
   int tot = 0;
@@ -1034,6 +1050,32 @@ float revpanel_draw_comment(float x, float y, float w, const RevComment *c, int 
   float h = revpanel_comment_h(c, w, lines), tx = rtl ? x + w - 16 : x + 16, ax = rtl ? x + w - 16 - 40 : x + 16;
   uint32_t fg = lit ? ACC_FG : WHITE_A(255), dim = lit ? col_alpha(ACC_FG, 0.75f) : WHITE_A(150),
            body = lit ? col_alpha(ACC_FG, 0.92f) : WHITE_A(212);
+  char f[96] = "";
+  char n[16];
+  if (c->likes > 0) {
+    snprintf(n, sizeof n, "%d", c->likes);
+    snprintf(f, sizeof f, "%s", c->likes == 1 ? T("1 like") : T1("{n} likes", "n", n));
+  }
+  if (c->replies > 0) {
+    snprintf(n, sizeof n, "%d", c->replies);
+    size_t l = strlen(f);
+    snprintf(f + l, sizeof f - l, "%s%s", l ? "  \xc2\xb7  " : "",
+             c->replies == 1 ? T("1 reply") : T1("{n} replies", "n", n));
+  }
+#if SB_REMOTE_PAD
+  if (!rtl) {
+    char age[48] = "", rating[16] = "", count[16];
+    if (when > 0)
+      ago(c->days, age, sizeof age);
+    if (c->score > 0)
+      snprintf(rating, sizeof rating, "%d/10", c->score);
+    snprintf(count, sizeof count, "%d", lines > 0 ? lines : 1);
+    const char *fields[] = { c->user, age, rating, c->spoiler && !lines ? T("Spoiler  \xc2\xb7  OK shows it") : c->text,
+                             c->from, f,   count };
+    if (mp_detail_block(MP_VIEW_REVIEW, x, y, w, h, fields, 7, 0, lit))
+      return h;
+  }
+#endif
   if (!lit) {
     gfx_rrect(x, y, w, h, 18, WHITE_A(14));
     gfx_ring(x, y, w, h, 18, 1, WHITE_A(18));
@@ -1085,18 +1127,6 @@ float revpanel_draw_comment(float x, float y, float w, const RevComment *c, int 
   } else
     text_draw_wrapped(c->text, tx, by + (CM_LH - text_line_height(23)) / 2, w - 32, lines, 23, 400, body, 0, al, CM_LH);
   {
-    char f[96] = "";
-    char n[16];
-    if (c->likes > 0) {
-      snprintf(n, sizeof n, "%d", c->likes);
-      snprintf(f, sizeof f, "%s", c->likes == 1 ? T("1 like") : T1("{n} likes", "n", n));
-    }
-    if (c->replies > 0) {
-      snprintf(n, sizeof n, "%d", c->replies);
-      size_t l = strlen(f);
-      snprintf(f + l, sizeof f - l, "%s%s", l ? "  \xc2\xb7  " : "",
-               c->replies == 1 ? T("1 reply") : T1("{n} replies", "n", n));
-    }
     float fy = by + lines * CM_LH + 10, bh = text_line_height(20) - 4, bw = badge_w(bh, c->from);
     revpanel_badge(tx, fy + 2, bh, c->from, 0.8f, rtl); /* where it was written */
     text_draw(f[0] ? f : c->from, rtl ? tx - bw - 10 : tx + bw + 10, fy, 20, 500, dim, 0, w - 42 - bw, al);
@@ -1296,17 +1326,23 @@ static void draw_right(float x, float top, float bottom, int rtl) {
         ny = R.zone == 0 ? nudge_y(&R.nudge) : 0;
   /* the options (in the page: the title page's own buttons, above) */
   if (!R.page) {
+#if !SB_REMOTE_PAD
     if (R.pill.a.v > 0.001f) {
       float px = rtl ? x + RW - R.pill.x.v - R.pill.w.v : x + R.pill.x.v;
       gfx_offset_push(px - R.pill.x.v + nx, y + ny);
       fpill_draw(&R.pill, -1, 0.96f);
       gfx_offset_pop();
     }
+#endif
     for (int i = 0; i < R.nopt; i++) {
       const Opt *o = &R.opt[i];
       float bx = rtl ? x + RW - o->x.v - BD : x + o->x.v, fo = o->f ? nx : 0, fy = o->f ? ny : 0,
             hw = o->f ? BD + R.optW[i] + 26 : BD;
-      hit_add(rtl ? bx + BD - hw : bx, y, hw, BD, opt_focus, opt_act, i, 0);
+      hit_control(o->f, R.optLbl[i], rtl ? bx + BD - hw : bx, y, hw, BD, opt_focus, opt_act, i, 0);
+#if SB_REMOTE_PAD
+      mp_action(R.optIcon[i], (o->kind == O_WATCHED && ep_watched()) || (o->kind == O_LIB && lib_has(R.it.id)), 0);
+      continue;
+#endif
       if (!o->f)
         gfx_circle(bx + BD / 2, y + BD / 2, BD / 2,
                    o->kind == O_WATCHED && ep_watched()   ? acc_a(0.4f)
@@ -1453,7 +1489,7 @@ static void draw_right(float x, float top, float bottom, int rtl) {
     if (cy + R.ch[i] < R.listY.v - 20 || cy > R.listY.v + vh + 20)
       continue;
     int f = R.zone == 1 && i == R.cIdx;
-    hit_add(x, cy, RW, R.ch[i], cm_focus, cm_act, i, 0);
+    hit_control(f, R.rv->c[R.vis[i]].user, x, cy, RW, R.ch[i], cm_focus, cm_act, i, 0);
     if (f)
       gfx_offset_push(cnx, cny);
     revpanel_draw_comment(x, cy, RW, &R.rv->c[R.vis[i]], f, R.nl[i], 1);

@@ -2064,6 +2064,32 @@ static void words(int i, float a, float dx) {
                 tallest page needs it), so turning a page never moves it */
   gfx_opacity_push(a);
   gfx_offset_push(dx, 0);
+#if SB_REMOTE_PAD
+  if (!rtl) {
+    int news = p->pv == PV_NEWS, count = news ? W.nnews : p->nb;
+    const char *fields[3 + 3 * (MAXB + MAXN)] = { T(p->title),
+                                                  news    ? T1("Version {v}", "v", W.short_ver)
+                                                  : p->nl ? T(p->lead)
+                                                          : "",
+                                                  p->ctl ? (best_speed_busy() ? "busy"
+                                                            : best_on()       ? "1"
+                                                                              : "0")
+                                                         : "" };
+    for (int j = 0; j < count; ++j) {
+      fields[3 + 3 * j] = news ? W.news[j].ic : p->ic[j];
+      fields[4 + 3 * j] = news ? T(W.news[j].t) : T(p->b[j]);
+      fields[5 + 3 * j] = news && W.news[j].nx ? T(W.news[j].x) : "";
+    }
+    if (mp_detail_block(MP_VIEW_HELP, x, y, COLW, BOTY - y - 36, fields, 3 + count * 3, 0,
+                        news         ? -1
+                        : i == W.cur ? W.step
+                                     : 0)) {
+      gfx_offset_pop();
+      gfx_opacity_pop();
+      return;
+    }
+  }
+#endif
   text_draw_wrapped(T(p->title), x, y, COLW, 2, TI_PX, 800, WHITE_A(255), -1.4f, al, TI_LH);
   y += p->nt * TI_LH;
   if (p->pv == PV_NEWS) {
