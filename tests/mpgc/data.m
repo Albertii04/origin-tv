@@ -102,6 +102,19 @@ int main(int argc, char **argv) {
     NSArray *ids = MPGCAceIDs(@[playlist,playlist],keys);
     assert(ids.count == 2 && [ids.firstObject hasPrefix:@"222"] && [ids.lastObject hasPrefix:@"444"]);
 
+    NSString *ops = @"#EXTINF:-1,DAZN F1 HD\nacestream://1111111111111111111111111111111111111111\n"
+      @"#EXTINF:-1,DAZN F1 SD\nacestream://2222222222222222222222222222222222222222\n"
+      @"#EXTINF:-1,beIN Sports 1 (TR)\nacestream://3333333333333333333333333333333333333333\n"
+      @"#EXTINF:-1,Bein Sport 1 FR\nacestream://4444444444444444444444444444444444444444\n"
+      @"#EXTINF:-1,M+ Vamos\nacestream://5555555555555555555555555555555555555555\n"
+      @"#EXTINF:-1,DAZN 1\nhttps://test.invalid/not-a-stream\n";
+    NSArray *operators = MPGCOperatorChannels(@[ops, ops]);
+    assert(operators.count == 4);
+    assert([operators[0][@"name"] hasSuffix:@"FR"] && [operators[1][@"name"] hasSuffix:@"TR"]);
+    assert([operators[2][@"name"] isEqual:@"DAZN F1"] && [operators[2][@"aceIDs"] count] == 2);
+    assert([operators[3][@"name"] isEqual:@"M+ Vamos"]);
+    assert(!MPGCAceIDs(@[ops], keys).count);
+
     NSString *draw = @"<tr class=\"cabeceraTabla\"><td>17/12/2026</td></tr>"
       @"<tr><td class=\"hora \"> 19:00 </td><td class=\"local\"><span title=\"Cádiz\"></span></td>"
       @"<td class=\"visitante\"><span title=\"Sporting\"></span></td><li title=\"M+ LALIGA 3 (M167)\"></li></tr>"

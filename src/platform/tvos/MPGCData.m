@@ -623,14 +623,14 @@ NSArray *MPGCMatchChannels(NSDictionary *game, NSString *html) {
 }
 
 // Only take content IDs. Never fetch playlist-provided HTTP addresses or run any scripts.
-NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
-  NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet], *sd = [NSMutableOrderedSet orderedSet];
+NSArray *MPGCOperatorChannels(NSArray *lists) {
+  NSMutableDictionary *stations = [NSMutableDictionary dictionary];
   NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:
-      @"^(?:[0-9]+ +)?(?:M\\+ +)?(DAZN LA ?LIGA|LALIGA|LIGA DE CAMPEONES)(?: TV)?(?: ([0-9]+))?(?: (?:FHD|HD|SD|4K))?$"
+      @"^(?:[0-9]+ +)?(DAZN LA ?LIGA|(?:M\\+ +)?LALIGA(?: TV)? HYPERMOTION|(?:M\\+ +)?LALIGA(?: TV)?|(?:M\\+ +)?LIGA DE CAMPEONES|M\\+ DEPORTES|M\\+ VAMOS|MOVISTAR PLUS\\+?|DAZN F1|DAZN EVENTOS|DAZN|BEIN SPORTS?)(?: HD)?(?: ([1-9][0-9]?|Ñ))?(?: (?:FHD|HD|SD|4K))?(?: \\(?((?:FR|TR))\\)?)?$"
       options:0 error:nil];
   NSRegularExpression *link = [NSRegularExpression regularExpressionWithPattern:
       @"^(?:acestream://|http://127\\.0\\.0\\.1:6878/ace/manifest\\.m3u8\\?id=)([a-fA-F0-9]{40})$" options:0 error:nil];
-  NSMutableOrderedSet *preferred = [NSMutableOrderedSet orderedSet];
+
   for (NSString *list in lists) {
     BOOL priority = NO;
     if (list.length > 1500000)
@@ -652,15 +652,53 @@ NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
       if (!m || !v)
         continue;
       NSString *brand = [title substringWithRange:[m rangeAtIndex:1]];
-      NSString *slug = [brand hasPrefix:@"DAZN"] ? @"dazn-laliga" : [brand hasSuffix:@"CAMPEONES"] ? @"movistar-liga-campeones" : @"movistar-laliga";
-      NSRange n = [m rangeAtIndex:2];
-      if ([keys containsObject:[slug stringByAppendingString:n.location == NSNotFound ? @"1" : [title substringWithRange:n]]])
-        [([title hasSuffix:@" SD"] ? sd : priority ? preferred : ids) addObject:[line substringWithRange:[v rangeAtIndex:1]].lowercaseString];
+      NSRange n = [m rangeAtIndex:2], region = [m rangeAtIndex:3];
+      NSString *num = n.location == NSNotFound ? @"1" : [title substringWithRange:n];
+      NSString *group = [brand hasPrefix:@"DAZN"] ? @"DAZN" : [brand hasPrefix:@"BEIN"] ? @"beIN SPORTS" : @"Movistar Plus+";
+      NSString *base, *slug;
+      if ([brand hasSuffix:@"CAMPEONES"]) { base = @"M+ Liga de Campeones"; slug = @"movistar-liga-campeones"; }
+      else if ([brand hasSuffix:@"HYPERMOTION"]) { base = @"LaLiga Hypermotion"; slug = @"hypermotion"; }
+      else if ([brand hasPrefix:@"DAZN LA"]) { base = @"DAZN LaLiga"; slug = @"dazn-laliga"; }
+      else if ([brand containsString:@"LALIGA"]) { base = @"M+ LaLiga"; slug = @"movistar-laliga"; }
+      else if ([brand hasSuffix:@"DEPORTES"]) { base = @"M+ Deportes"; slug = @"deportes"; }
+      else if ([brand hasSuffix:@"VAMOS"]) { base = @"M+ Vamos"; slug = @"vamos"; }
+      else if ([brand hasPrefix:@"MOVISTAR"]) { base = group; slug = @"plus"; }
+      else if ([brand hasPrefix:@"BEIN"]) { base = group; slug = @"bein"; }
+      else if ([brand isEqual:@"DAZN EVENTOS"]) { base = @"DAZN Eventos"; slug = @"eventos"; }
+      else { base = brand; slug = brand; }
+      BOOL numbered = ![num isEqual:@"1"] || [base isEqual:@"DAZN"] || [base isEqual:@"DAZN Eventos"] || [slug isEqual:@"bein"];
+      NSString *label = numbered ? [base stringByAppendingFormat:@" %@",num] : base;
+      NSString *key = [slug stringByAppendingString:num];
+      if (region.location != NSNotFound) {
+        NSString *country = [title substringWithRange:region];
+        key = [key stringByAppendingString:country];
+        label = [label stringByAppendingFormat:@" · %@",country];
+      }
+      if (!stations[key])
+        stations[key] = @{@"id":[@"ace:" stringByAppendingString:key], @"key":key, @"name":label,
+          @"group":group, @"sport":@YES, @"type":@"tv", @"next":@"Abrir canal · P2P",
+          @"tiers":@[[NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet]]};
+      NSUInteger tier = [title hasSuffix:@" SD"] ? 2 : priority ? 0 : 1;
+      [stations[key][@"tiers"][tier] addObject:[line substringWithRange:[v rangeAtIndex:1]].lowercaseString];
     }
   }
-  [preferred unionOrderedSet:ids];
-  [preferred unionOrderedSet:sd];
-  return preferred.array;
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSDictionary *ch in stations.allValues) {
+    NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
+    for (NSOrderedSet *tier in ch[@"tiers"]) [ids unionOrderedSet:tier];
+    NSMutableDictionary *entry = [ch mutableCopy];
+    [entry removeObjectForKey:@"tiers"];
+    entry[@"aceIDs"] = ids.array;
+    [out addObject:entry];
+  }
+  return [out sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]]];
+}
+
+NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
+  NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
+  for (NSDictionary *ch in MPGCOperatorChannels(lists))
+    if ([keys containsObject:ch[@"key"]]) [ids addObjectsFromArray:ch[@"aceIDs"]];
+  return ids.array;
 }
 
 NSTimeInterval MPGCFixtureDuration(NSDictionary *game) {

@@ -170,10 +170,12 @@ static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUIn
                       : !it[@"sources"] ? @"TV EN DIRECTO"
                       : !it[@"start"]   ? station
                                         : [NSString stringWithFormat:@"%@    ·    %@", station, time];
+  if (it[@"aceIDs"]) heading = it[@"group"];
   if (it[@"fixture"] && hero)
     heading = [NSString stringWithFormat:@"%@   ·   %@", it[@"fixture"], time];
   NSString *detail = hero ? ([it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"")
                           : it[@"station"] ?: it[@"next"] ?: @"Ver canal";
+  if (hero && it[@"aceIDs"]) detail = @"Canal P2P · La disponibilidad depende de la emisión.";
   if (hero && it[@"fixture"])
     detail = [NSString stringWithFormat:@"%@   ·   %@", station, it[@"description"]];
   double duration = it[@"start"] && it[@"end"] ? [it[@"end"] timeIntervalSinceDate:it[@"start"]] : 0;
@@ -184,7 +186,7 @@ static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUIn
           ? @""
           : [NSString stringWithFormat:@"Quedan %ld min", (long)MAX(0, ceil([it[@"end"] timeIntervalSinceNow] / 60))];
   return @[
-    hero ? @"1" : @"0", (it[@"fixture"] && ![it[@"started"] boolValue]) || [it[@"start"] timeIntervalSinceNow] > 0 ? @"2" : (it[@"sources"] || it[@"fixture"]) ? @"1" : @"0", [it[@"sport"] boolValue] ? @"1" : @"0", @(progress).stringValue,
+    hero ? @"1" : @"0", (it[@"fixture"] && ![it[@"started"] boolValue]) || [it[@"start"] timeIntervalSinceNow] > 0 ? @"2" : (it[@"sources"] || it[@"aceIDs"] || it[@"fixture"]) ? @"1" : @"0", [it[@"sport"] boolValue] ? @"1" : @"0", @(progress).stringValue,
     heading, it[@"name"] ?: @"", detail, remaining, @(index).stringValue, @(total).stringValue
   ];
 }
@@ -229,7 +231,7 @@ static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL he
       }
       CGContextRestoreGState(c);
       if (it[@"fixture"]) station = it[@"fixture"];
-      if (station.length && (it[@"sources"] || it[@"fixture"])) {
+      if (station.length && (it[@"sources"] || it[@"aceIDs"] || it[@"fixture"])) {
         NSString *mark = [station stringByReplacingOccurrencesOfString:@"Teledeporte" withString:@"tdp"];
         if (!hero && mark.length > 6) {
           NSArray *words = [mark componentsSeparatedByString:@" "];
@@ -351,7 +353,7 @@ static __weak UIAlertController *aceProgress;
 static NSMutableArray<NSString *> *aceQueue;
 static NSString *aceTitle;
 static NSUInteger aceRevision;
-static BOOL aceAuto, aceRetry;
+static BOOL aceAuto, aceRetry, aceInternational;
 static double aceLastTime, aceMovedAt;
 
 static double aceGrace;
@@ -377,7 +379,7 @@ static void stopAce(void) {
   if (aceHandle)
     mpgc_ace_stop(aceHandle);
   aceHandle = NULL;
-  acePlaying = aceAuto = aceRetry = NO;
+  aceInternational = acePlaying = aceAuto = aceRetry = NO;
   aceKey = aceTitle = nil;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
   aceProgress = nil;
@@ -445,6 +447,7 @@ static void raceAce(void) {
   for (int i = 0; i < ACE_SLOTS; ++i) {
     int status = pendingAce[i] ? mpgc_ace_status(pendingAce[i]) : -1;
     int language = status > 0 ? status >> 16 : 0;
+    if (aceInternational && status > 0 && !language) language = 1;
     if (pendingAce[i] && (status < 0 || (status > 0 && !language) ||
         (!status && now - pendingSince[i] > 52))) {
       mpgc_ace_stop(pendingAce[i]);
@@ -599,6 +602,9 @@ static void tickAce(void) {
   NSMutableDictionary *_cache;
   MPGCGuide *_guide;
   NSDate *_guideTime, *_fixturesTime;
+  NSArray *_operators;
+  NSDate *_operatorsTime;
+  BOOL _loadingOperators;
   NSArray *_liga, *_uefa, *_sportHD, *_copa;
   BOOL _loadingFixtures;
   BOOL _live, _busy, _dirty;
@@ -686,7 +692,7 @@ static void fillItem(NSDictionary *it, Item *out) {
         return matches;
       },
       ^(NSDictionary *it) {
-        if (it[@"sources"] || it[@"fixture"]) {
+        if (it[@"sources"] || it[@"aceIDs"] || it[@"fixture"]) {
           if (!self->_busy)
             [self play:it];
         } else {
@@ -695,6 +701,37 @@ static void fillItem(NSDictionary *it, Item *out) {
           app_open_item(&item);
         }
       });
+}
+- (void)loadOperators:(BOOL)force {
+#if MPGC_OUTPACE
+  if (_loadingOperators || (!force && _operatorsTime && [_operatorsTime timeIntervalSinceNow] > -600)) return;
+  NSString *path = [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"];
+  if (!path) return;
+  NSMutableArray *feeds = [NSMutableArray array];
+  for (id feed in [NSArray arrayWithContentsOfFile:path])
+    if ([feed isKindOfClass:NSString.class] && [feed hasPrefix:@"https://"] && feeds.count < 6)
+      [feeds addObject:feed];
+  if (!feeds.count) return;
+  _loadingOperators = YES;
+  __block NSUInteger left = feeds.count;
+  NSMutableArray *lists = [NSMutableArray arrayWithArray:feeds];
+  [feeds enumerateObjectsUsingBlock:^(NSString *url, NSUInteger i, BOOL *stop) {
+    download([NSURL URLWithString:url], 8, ^(NSData *data) {
+      lists[i] = data.length && data.length <= 1500000 ? [[NSString alloc] initWithData:data encoding:4] ?: @"" : @"";
+      if (--left) return;
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *channels = MPGCOperatorChannels(lists);
+        dispatch_async(dispatch_get_main_queue(), ^{
+          self->_loadingOperators = NO;
+          self->_operatorsTime = NSDate.date;
+          if (!channels.count && self->_operators.count) return;
+          self->_operators = channels;
+          if (self->_live) [self rebuild];
+        });
+      });
+    });
+  }];
+#endif
 }
 - (void)fixtures:(BOOL)force {
   if (_loadingFixtures || (!force && [_fixturesTime timeIntervalSinceNow] < 0 && [_fixturesTime timeIntervalSinceNow] > -600))
@@ -763,6 +800,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     [_cache removeAllObjects];
     _guide = nil;
     if (_live) {
+      [self loadOperators:YES];
       [self fixtures:YES];
       [self rebuild];
       [self loadGuide:++_revision];
@@ -779,7 +817,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     if ([action isEqual:@"Géneros"] || [action isEqual:@"Categorías"]) {
       NSMutableSet *genres = [NSMutableSet set];
       if (_live) {
-        for (NSDictionary *ch in _guide.channels)
+        for (NSDictionary *ch in [(_guide.channels ?: @[]) arrayByAddingObjectsFromArray:_operators ?: @[]])
           if ([ch[@"group"] length])
             [genres addObject:ch[@"group"]];
       } else {
@@ -834,8 +872,20 @@ static void fillItem(NSDictionary *it, Item *out) {
       sportsRows = MPGCSportsRows(_events, _guide.channels, MPGCUpcoming(domestic, _uefa, _sportHD, now), now);
     }
     NSMutableArray *picks = [NSMutableArray array];
+    void (^operators)(void) = ^{
+      for (NSString *brand in @[@"Movistar Plus+", @"DAZN", @"beIN SPORTS"]) {
+        if (self->_genre && ![self->_genre isEqual:brand]) continue;
+        NSMutableArray *line = [NSMutableArray array];
+        for (NSDictionary *ch in self->_operators)
+          if ([ch[@"group"] isEqual:brand]) [line addObject:ch];
+        add(brand, @"tv", line);
+      }
+    };
     if (sports) {
-      [rows addObjectsFromArray:sportsRows];
+      if ([sportsRows.firstObject[@"name"] isEqual:@"Ahora en deportes"]) [rows addObject:sportsRows.firstObject];
+      operators();
+      for (NSDictionary *row in sportsRows)
+        if (![row[@"name"] isEqual:@"Ahora en deportes"]) [rows addObject:row];
       for (NSDictionary *row in sportsRows)
         if (![row[@"name"] isEqual:@"Canales deportivos"])
           [picks addObjectsFromArray:row[@"items"]];
@@ -858,6 +908,8 @@ static void fillItem(NSDictionary *it, Item *out) {
           [rows addObject:sportsRows.firstObject];
         add(@"A continuación", @"tv", later);
       }
+      operators();
+      if (!picks.count && rows.count) [picks addObjectsFromArray:rows.firstObject[@"items"]];
       add(_genre ?: @"Canales", @"tv", channels);
       if (!_genre.length) {
         for (NSString *group in [NSOrderedSet orderedSetWithArray:[channels valueForKey:@"group"]]) {
@@ -1065,6 +1117,17 @@ static void fillItem(NSDictionary *it, Item *out) {
                  }];
 }
 - (void)play:(NSDictionary *)entry {
+#if MPGC_OUTPACE
+  if ([entry[@"aceIDs"] count]) {
+    stopAce();
+    aceAuto = YES;
+    aceInternational = [entry[@"group"] isEqual:@"beIN SPORTS"];
+    aceTitle = entry[@"name"];
+    aceQueue = [entry[@"aceIDs"] mutableCopy];
+    showAceProgress(@"Buscando señal del canal…\nLa reproducción P2P comparte tu IP con otros pares.");
+    return;
+  }
+#endif
   if (entry[@"fixture"]) {
     NSTimeInterval until = [entry[@"start"] timeIntervalSinceNow];
     BOOL window = until <= 300 && until >= -MPGCFixtureDuration(entry);
@@ -1081,22 +1144,32 @@ static void fillItem(NSDictionary *it, Item *out) {
       return;
     }
 #endif
+    NSDictionary *direct = nil;
+    for (NSDictionary *ch in _guide.channels)
+      if ([ch[@"id"] isEqual:entry[@"broadcastID"]]) { direct = ch; break; }
+    BOOL canTune = direct != nil;
+#if MPGC_OUTPACE
+    canTune |= [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"] != nil &&
+        ![entry[@"station"] containsString:@"confirmar"] && ![entry[@"station"] containsString:@"España"];
+#endif
+    NSString *hint = until < 0 ? @"El horario de este partido ha terminado." :
+        canTune ? @"El partido aún no ha comenzado. Puedes ver lo que emite el canal ahora." :
+        @"Todavía no hay una señal identificada para este partido. Consulta la agenda más tarde.";
     NSString *info = [NSString stringWithFormat:@"%@   ·   %@\n%@\n\n%@", entry[@"fixture"], airtime(entry),
-                      entry[@"station"], [entry[@"broadcastID"] length] ?
-                      @"Desde 5 minutos antes del inicio, pulsa el partido para ver el canal en abierto." :
-                      [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"] ?
-                      @"Desde 5 minutos antes del inicio, pulsa el partido para buscar una señal P2P. Otros pares podrán ver tu IP." : entry[@"description"]];
+                      entry[@"station"], hint];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
                                                            preferredStyle:UIAlertControllerStyleAlert];
-#if MPGC_OUTPACE
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Introducir enlace Ace Stream" style:UIAlertActionStyleDefault
+    if (until > 0 && canTune)
+      [sheet addAction:[UIAlertAction actionWithTitle:@"Ver el canal ahora" style:UIAlertActionStyleDefault
                                            handler:^(UIAlertAction *action) {
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        if (onGuide() && !app_away() && !mp_presenter().presentedViewController)
-          promptAce();
-      });
-    }]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+          if (!onGuide() || app_away() || mp_presenter().presentedViewController) return;
+          if (direct) [self play:direct];
+#if MPGC_OUTPACE
+          else startFixture(entry);
 #endif
+        });
+      }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Volver" style:UIAlertActionStyleCancel handler:nil]];
     [mp_presenter() presentViewController:sheet animated:YES completion:nil];
     return;
@@ -1209,7 +1282,7 @@ void mpgc_rows(void *board, int live, MPRowSink add) {
 void mpgc_fill(int live, int section, int index, Item *out, ColFolder *folder) {
   NSDictionary *it = entry(live, section, index);
   if (folder) {
-    NSString *title = (it[@"sources"] || it[@"fixture"])
+    NSString *title = (it[@"sources"] || it[@"aceIDs"] || it[@"fixture"])
                           ? [NSString stringWithFormat:@"%@ %@ %@", it[@"station"] ?: @"", it[@"name"], airtime(it)]
                           : it[@"name"];
     snprintf(folder->title, sizeof folder->title, "%s", title.UTF8String ?: "");
@@ -1224,7 +1297,7 @@ void mpgc_choose(int live, int section, int index) {
     return;
   MPCatalog *m = catalog(live);
   if (live && section == -2) {
-    if ((it[@"sources"] || it[@"fixture"]) && !m->_busy)
+    if ((it[@"sources"] || it[@"aceIDs"] || it[@"fixture"]) && !m->_busy)
       [m play:it];
     return;
   }
@@ -1236,7 +1309,7 @@ void mpgc_choose(int live, int section, int index) {
     topnav_focus();
   } else if (it[@"action"])
     [m navigate:it[@"action"]];
-  else if ((it[@"sources"] || it[@"fixture"]) && !m->_busy)
+  else if ((it[@"sources"] || it[@"aceIDs"] || it[@"fixture"]) && !m->_busy)
     [m play:it];
 }
 void mpgc_draw(int live, int section, int index, int focused, float x, float y, float w, float h) {
@@ -1399,6 +1472,7 @@ void mpgc_tick(void) {
   if (!mpgc_in_provider() && !onGuide())
     return;
   MPCatalog *m = catalog(SCR != SCR_COL);
+  if (onGuide() && !app_overlay) [m loadOperators:NO];
   if (onGuide() && (!m->_kind || [m->_kind isEqual:@"Deportes"]) && !app_overlay)
     [m fixtures:NO];
   if (onGuide() && m->_guide && !m->_busy && !app_overlay && [m->_builtAt timeIntervalSinceNow] < -60) {
