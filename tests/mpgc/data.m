@@ -20,6 +20,28 @@ int main(int argc, char **argv) {
     assert([a[0][@"description"] isEqual:@"Partido de hoy"] && [a[0][@"poster"] hasSuffix:@"1.jpg"]);
     assert([MPGCFilter(a, @"futbol", @"tv", nil) count] == 1);
     assert(![g eventsAt:[NSDate dateWithTimeIntervalSince1970:3600]][0][@"live"]);
+    NSString *fixtures = @"<tv>"
+      @"<programme channel='1' start='19700101000000 +0000' stop='19700101010000 +0000'>"
+      @"<title>Resumen Copa del Rey: A - B</title><category>SPORTS</category></programme>"
+      @"<programme channel='1' start='19700101010000 +0000' stop='19700101020000 +0000'>"
+      @"<title>Basketball Champions League: A - B</title></programme>"
+      @"<programme channel='1' start='19700101020000 +0000' stop='19700101030000 +0000'>"
+      @"<title>Global Champions League</title><category>SPORTS</category></programme>"
+      @"<programme channel='1' start='19700101030000 +0000' stop='19700101040000 +0000'>"
+      @"<title>LaLiga</title><desc>HIGHLIGHTS | Norte - Sur | T1</desc></programme>"
+      @"<programme channel='1' start='19700103000000 +0000' stop='19700103010000 +0000'>"
+      @"<title>Liga de Campeones F: A - B</title></programme>"
+      @"<programme channel='1' start='19700104000000 +0000' stop='19700104010000 +0000'>"
+      @"<title>Fútbol</title></programme></tv>";
+    g = [MPGCGuide guide:[fixtures dataUsingEncoding:4] at:now];
+    g.channels = c;
+    a = [g eventsAt:now];
+    assert(a.count == 5 && [a[0][@"extra"] boolValue] && [a[0][@"discipline"] isEqual:@"Fútbol"]);
+    assert([a[1][@"discipline"] isEqual:@"Baloncesto"]);
+    assert([a[2][@"discipline"] isEqual:@"Deportes"]);
+    assert([a[3][@"extra"] boolValue] && [a[3][@"name"] containsString:@"Norte - Sur"]);
+    assert([a[4][@"discipline"] isEqual:@"Fútbol"] && ![a[4][@"live"] boolValue]);
+    assert([[g eventsAt:[now dateByAddingTimeInterval:172800]][0][@"live"] boolValue]);
     // A provider can return duplicates and partial records. Keep the whole feed accessible even with sparse metadata.
     NSArray *sample = @[
       @{@"id" : @"A",
@@ -67,7 +89,7 @@ int main(int argc, char **argv) {
           on += [e[@"live"] boolValue];
           sport += [e[@"sport"] boolValue];
         }
-      printf("%lu HLS channels, %d current EPG matches, %d sports entries in next 24h\n",
+      printf("%lu HLS channels, %d current EPG matches, %d sports entries in next 72h\n",
              (unsigned long)live.channels.count, on, sport);
       for (NSString *p in @[ @"nfx", @"dnp", @"hbm", @"atp", @"amp" ])
         for (NSString *t in @[ @"movie", @"series" ]) {

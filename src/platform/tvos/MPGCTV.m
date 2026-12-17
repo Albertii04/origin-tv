@@ -86,6 +86,12 @@ static NSString *airtime(NSDictionary *item) {
   NSString *prefix = [item[@"live"] boolValue]
                          ? @"EN DIRECTO"
                          : ([NSCalendar.currentCalendar isDateInTomorrow:item[@"start"]] ? @"MAÑANA" : @"HOY");
+  if ([prefix isEqual:@"HOY"] && ![NSCalendar.currentCalendar isDateInToday:item[@"start"]]) {
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"es_ES"];
+    fmt.dateFormat = @"EEE d";
+    prefix = [fmt stringFromDate:item[@"start"]].uppercaseString;
+    fmt.dateFormat = @"HH:mm";
+  }
   return [NSString
       stringWithFormat:@"%@   %@ – %@", prefix, [fmt stringFromDate:item[@"start"]], [fmt stringFromDate:item[@"end"]]];
 }
@@ -150,6 +156,8 @@ static void pill(CGRect rect, UIColor *color) {
 static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUInteger total) {
   NSString *station = it[@"station"] ?: it[@"group"] ?: @"";
   NSString *time = airtime(it);
+  if ([it[@"sport"] boolValue] && hero)
+    time = [time stringByReplacingOccurrencesOfString:@"EN DIRECTO" withString:@"EN ANTENA"];
   NSString *heading = !hero             ? [time stringByReplacingOccurrencesOfString:@"EN DIRECTO" withString:@"AHORA"]
                       : !it[@"sources"] ? @"TV EN DIRECTO"
                       : !it[@"start"]   ? station
@@ -424,7 +432,12 @@ static void fillItem(NSDictionary *it, Item *out) {
   if ([action isEqual:@"Actualizar"]) {
     [_cache removeAllObjects];
     _guide = nil;
-    [self open:_provider live:_live];
+    if (_live) {
+      [self rebuild];
+      [self loadGuide:++_revision];
+    } else {
+      [self open:_provider live:NO];
+    }
     return;
   }
   if (_provider || _live) {
@@ -462,6 +475,8 @@ static void fillItem(NSDictionary *it, Item *out) {
     }
     if ([action isEqual:@"Todo"] || [action isEqual:@"Mis canales"])
       _kind = _query = _genre = _order = nil;
+    if (_live)
+      _genre = nil;
     if (![action isEqual:@"Todo"])
       _kind = action;
     [self rebuild];
@@ -480,17 +495,26 @@ static void fillItem(NSDictionary *it, Item *out) {
     _builtAt = now;
     _events = [_guide eventsAt:now];
     NSMutableArray *live = [NSMutableArray array], *later = [NSMutableArray array], *channels = [NSMutableArray array];
-    BOOL sports = [_kind isEqual:@"Deportes"];
+    BOOL football = [_kind isEqual:@"Fútbol"];
+    BOOL sports = football || [_kind isEqual:@"Deportes"];
     for (NSDictionary *e in _events) {
+      if (football && ![e[@"discipline"] isEqual:@"Fútbol"])
+        continue;
       if (!e[@"start"] || (sports && ![e[@"sport"] boolValue]) || (_genre && ![e[@"group"] isEqual:_genre]))
         continue;
       [([e[@"live"] boolValue] ? live : later) addObject:e];
     }
     for (NSDictionary *ch in _guide.channels) {
+      if (football && ![@[@"TDP.TV", @"E3.TV", @"RMTV.TV", @"Top_Barça.TV", @"ETBD.TV"] containsObject:ch[@"id"]] &&
+          ![ch[@"name"] localizedCaseInsensitiveContainsString:@"futsal"])
+        continue;
       if ((!sports || [ch[@"group"] isEqual:@"Deportivos"]) && (!_genre || [ch[@"group"] isEqual:_genre]))
         [channels addObject:ch];
     }
     [later sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES] ]];
+    if (sports)
+      [live sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"extra" ascending:YES],
+                                    [NSSortDescriptor sortDescriptorWithKey:@"end" ascending:YES] ]];
     NSMutableArray *featured = [NSMutableArray array], *matches = [NSMutableArray array];
     NSMutableSet *featuredNames = [NSMutableSet set];
     for (NSDictionary *e in live) {
@@ -509,13 +533,27 @@ static void fillItem(NSDictionary *it, Item *out) {
     _featureIndex = 0;
     _rotateAt = app_now() + 9;
     if (![_kind isEqual:@"Canales"] && ![_kind isEqual:@"Mis canales"]) {
-      add(sports ? @"Deportes en emisión" : @"Ahora en directo", @"tv", live);
+      add(football ? @"Fútbol en antena" : sports ? @"Deportes en antena" : @"Ahora en directo", @"tv", live);
       if (!sports && matches.count && matches.count < live.count)
         add(@"Deportes en directo", @"tv", matches);
-      add(@"A continuación", @"tv", later);
+      if (sports) {
+        NSMutableDictionary *groups = [NSMutableDictionary dictionary];
+        for (NSDictionary *event in later) {
+          NSString *key = [event[@"extra"] boolValue] ? @"Resúmenes y programas" : event[@"discipline"];
+          if (!groups[key])
+            groups[key] = [NSMutableArray array];
+          [groups[key] addObject:event];
+        }
+        for (NSString *key in @[@"Fútbol", @"Baloncesto", @"Motor", @"Raqueta", @"Deportes", @"Resúmenes y programas"]) {
+          NSString *label = [key isEqual:@"Deportes"] ? @"Otros deportes" : key;
+          add([label stringByAppendingString:@"   ·   Próximas emisiones"], @"tv", groups[key]);
+        }
+      } else {
+        add(@"A continuación", @"tv", later);
+      }
     }
     if (![_kind isEqual:@"Mis canales"]) {
-      add(@"Canales", @"tv", channels);
+      add(sports ? @"Canales deportivos" : @"Canales", @"tv", channels);
       if (!sports && !_genre.length) {
         NSMutableOrderedSet *groups = [NSMutableOrderedSet orderedSet];
         for (NSDictionary *ch in channels)
@@ -561,12 +599,12 @@ static void fillItem(NSDictionary *it, Item *out) {
       [status addObject:@"Faltan títulos. Vuelve a cargar la sección."];
   }
   for (NSString *s in @[ _kind ?: @"", _genre ?: @"", _order ?: @"" ])
-    if (s.length)
+    if (s.length && !(_live && [s isEqual:_kind]))
       [status addObject:s];
   if (![_kind isEqual:@"Mis canales"] && !rows.count && (!_live || _guide) && (_live || (_movies && _shows)))
     [status addObject:@"Sin resultados"];
   NSMutableArray *actions =
-      _live ? [@[ @"Todo", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
+      _live ? [@[ @"Todo", @"Fútbol", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
   if (_live && sb_live_available())
     [actions addObject:@"Mis canales"];
   NSMutableArray *buttons = [NSMutableArray array];
@@ -712,11 +750,25 @@ static void fillItem(NSDictionary *it, Item *out) {
                  }];
 }
 - (void)play:(NSDictionary *)entry {
-  if (entry[@"start"] && ([entry[@"start"] timeIntervalSinceNow] > 0 || [entry[@"end"] timeIntervalSinceNow] <= 0)) {
+  if ([entry[@"start"] timeIntervalSinceNow] > 0) {
+    NSString *info = [NSString stringWithFormat:@"%@   ·   %@\\n\\n%@", entry[@"station"], airtime(entry), entry[@"description"] ?: @""];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Ver el canal ahora" style:UIAlertActionStyleDefault
+                                           handler:^(UIAlertAction *action) {
+      for (NSDictionary *ch in self->_guide.channels)
+        if ([ch[@"id"] isEqual:entry[@"id"]] && !self->_busy) {
+          [self play:ch];
+          break;
+        }
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Volver" style:UIAlertActionStyleCancel handler:nil]];
+    [mp_presenter() presentViewController:sheet animated:YES completion:nil];
+    return;
+  }
+  if (entry[@"end"] && [entry[@"end"] timeIntervalSinceNow] <= 0) {
     [self rebuild];
-    NSString *message =
-        [NSString stringWithFormat:@"%@   ·   %@", entry[@"name"],
-                                   [entry[@"start"] timeIntervalSinceNow] > 0 ? airtime(entry) : @"Emisión terminada"];
+    NSString *message = [entry[@"name"] stringByAppendingString:@"   ·   Emisión terminada"];
     toast(message.UTF8String, 3000, NULL);
     return;
   }

@@ -37,12 +37,37 @@ static NSData *expanded(NSData *input) {
   inflateEnd(&z);
   return rc == Z_STREAM_END ? out : nil;
 }
+// Classify once while parsing. "On air" is a broadcast time, not evidence of a live match.
+static NSString *discipline(NSString *title, NSString *category) {
+  static NSArray *rules;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableArray *patterns = [NSMutableArray array];
+    for (NSArray *pair in @[
+      @[@"Baloncesto", @"baloncesto|b[aàá]squet|basket|nba\\b|euroleague|euroliga|liga endesa"],
+      @[@"Motor", @"moto ?gp|motociclismo|automovilismo|f[oó]rmula 1|\\bf1\\b|rally|superbike|gran premio"],
+      @[@"Raqueta", @"tenis|p[aá]del|tennis|wimbledon|roland garros"],
+      @[@"Deportes", @"hockey|balonmano|rugby|voleibol|ciclismo|atletismo|nataci[oó]n|waterpolo|golf|boxeo|ecuestre|global champions|h[ií]pica|fly sky|f[uú]tbol americano"],
+      @[@"Fútbol", @"\\bf[uú]tbol\\b|futsal|laliga|la liga ea|champions\\b|liga de campeones|copa del rey|eurocopa|premier league|uefa|rfef|bundesliga|europa league|mundial de clubes"]
+    ])
+      [patterns addObject:@[pair[0], [NSRegularExpression regularExpressionWithPattern:pair[1]
+                                      options:NSRegularExpressionCaseInsensitive error:nil]]];
+    rules = patterns;
+  });
+  if ([@[@"FILM", @"DOCUMENTARY", @"SERIES"] containsObject:category])
+    return @"";
+  for (NSArray *rule in rules)
+    if ([rule[1] firstMatchInString:title options:0 range:NSMakeRange(0, title.length)])
+      return rule[0];
+  return [category isEqual:@"SPORTS"] ? @"Deportes" : @"";
+}
+
 @implementation MPGCGuide {
   NSDate *_date;
   NSDateFormatter *_clock;
   NSString *_channel;
   NSDate *_start, *_stop;
-  NSMutableString *_title, *_desc, *_inside;
+  NSMutableString *_title, *_desc, *_category, *_inside;
   NSString *_poster;
 }
 + (NSArray *)channelsFromM3U:(NSString *)list {
@@ -108,13 +133,15 @@ static NSData *expanded(NSData *input) {
     _channel = attrs[@"channel"];
     _start = [_clock dateFromString:attrs[@"start"] ?: @""];
     _stop = [_clock dateFromString:attrs[@"stop"] ?: @""];
-    _title = _desc = _inside = nil;
+    _title = _desc = _category = _inside = nil;
     _poster = nil;
   }
   if ([el isEqual:@"title"] && _channel.length && !_title) {
     _inside = _title = [NSMutableString string];
   } else if (_channel.length && [el isEqual:@"desc"] && !_desc) {
     _inside = _desc = [NSMutableString string];
+  } else if (_channel.length && [el isEqual:@"category"] && !_category) {
+    _inside = _category = [NSMutableString string];
   } else if (_channel.length && [el isEqual:@"icon"] && [attrs[@"src"] hasPrefix:@"https://"]) {
     _poster = attrs[@"src"];
   }
@@ -124,19 +151,39 @@ static NSData *expanded(NSData *input) {
     [_inside appendString:s];
 }
 - (void)parser:(NSXMLParser *)p didEndElement:(NSString *)el namespaceURI:(NSString *)ns qualifiedName:(NSString *)q {
-  if ([el isEqual:@"title"] || [el isEqual:@"desc"])
+  if ([el isEqual:@"title"] || [el isEqual:@"desc"] || [el isEqual:@"category"])
     _inside = nil;
   if (![el isEqual:@"programme"])
     return;
   if (_start && _stop && _channel.length && _title.length && [_stop timeIntervalSinceDate:_date] > 0 &&
-      [_start timeIntervalSinceDate:_date] < 86400 && [_stop compare:_start] == NSOrderedDescending) {
+      [_start timeIntervalSinceDate:_date] < 3 * 86400 && [_stop compare:_start] == NSOrderedDescending) {
+    NSString *kind = discipline(_title, clean(_category).uppercaseString ?: @"");
+    BOOL extra = [_title rangeOfString:@"resum|magazine|previa|prèvia|sorteo|tertulia|análisis|estudio estadio|noticias|postpartido|highlights|planeta f[uú]tbol"
+                               options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+    if (!kind.length && [_start timeIntervalSinceDate:_date] >= 86400) {
+      _channel = nil;
+      return;
+    }
+    NSString *title = clean(_title);
+    NSString *desc = clean(_desc) ?: @"";
+    if ([kind isEqual:@"Fútbol"]) {
+      // Some stations put the teams only in the first line of the synopsis.
+      NSArray *fields = [desc componentsSeparatedByString:@" | "];
+      BOOL recap = [desc.uppercaseString hasPrefix:@"HIGHLIGHTS"] || [desc.uppercaseString hasPrefix:@"RESUMEN"];
+      extra |= recap;
+      NSString *teams = fields.count > 1 ? fields[1] : [desc componentsSeparatedByString:@". "].firstObject;
+      if (teams.length <= 64 && [teams containsString:@" - "] && ![title containsString:@" - "])
+        title = [NSString stringWithFormat:@"%@%@ · %@", recap ? @"Resumen · " : @"", teams, title];
+    }
     if (!self.schedule[_channel])
       self.schedule[_channel] = [NSMutableArray array];
     [self.schedule[_channel] addObject:@{
+      @"discipline" : kind,
+      @"extra" : @(extra),
       @"start" : _start,
       @"end" : _stop,
-      @"name" : clean(_title),
-      @"description" : clean(_desc) ?: @"",
+      @"name" : title,
+      @"description" : desc,
       @"poster" : _poster ?: @""
     }];
   }
@@ -144,21 +191,13 @@ static NSData *expanded(NSData *input) {
 }
 - (NSArray *)eventsAt:(NSDate *)now {
   NSMutableArray *rows = [NSMutableArray array];
-  NSRegularExpression *sport = [NSRegularExpression
-      regularExpressionWithPattern:@"fútbol|futbol|baloncesto|liga |champions|copa del|tenis|motogp|gran premio|world "
-                                   @"cup|euroleague|eurocopa|balonmano|rugby|voleibol|basket|nba | vs\\. |formula "
-                                   @"1|fórmula 1|ciclismo|motociclismo|atletismo"
-                           options:NSRegularExpressionCaseInsensitive
-                             error:nil];
   for (NSDictionary *ch in self.channels) {
     BOOL current = NO;
     for (NSDictionary *e in self.schedule[ch[@"id"]]) {
       if ([e[@"end"] compare:now] != NSOrderedDescending)
         continue;
       BOOL on = [e[@"start"] compare:now] != NSOrderedDescending;
-      NSString *name = e[@"name"];
-      BOOL sports = [ch[@"group"] isEqual:@"Deportivos"] ||
-                    [sport firstMatchInString:name options:0 range:NSMakeRange(0, name.length)] != nil;
+      BOOL sports = [e[@"discipline"] length] > 0;
       NSMutableDictionary *entry = [ch mutableCopy];
       [entry addEntriesFromDictionary:e];
       entry[@"station"] = ch[@"name"];
