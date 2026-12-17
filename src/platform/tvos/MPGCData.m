@@ -48,7 +48,7 @@ static NSString *discipline(NSString *title, NSString *category) {
       @[@"Motor", @"moto ?gp|motociclismo|automovilismo|f[oó]rmula 1|\\bf1\\b|rally|superbike|gran premio"],
       @[@"Raqueta", @"tenis|p[aá]del|tennis|wimbledon|roland garros"],
       @[@"Deportes", @"hockey|balonmano|rugby|voleibol|ciclismo|atletismo|nataci[oó]n|waterpolo|golf|boxeo|ecuestre|global champions|h[ií]pica|fly sky|f[uú]tbol americano"],
-      @[@"Fútbol", @"\\bf[uú]tbol\\b|futsal|laliga|la liga ea|champions\\b|liga de campeones|copa del rey|eurocopa|premier league|uefa|rfef|bundesliga|europa league|mundial de clubes"]
+      @[@"Fútbol", @"\\bf[uú]tbol\\b|bal[oó]n de oro|ballon d.or|futsal|laliga|la liga ea|champions\\b|liga de campeones|copa del rey|eurocopa|premier league|uefa|rfef|bundesliga|europa league|mundial de clubes"]
     ])
       [patterns addObject:@[pair[0], [NSRegularExpression regularExpressionWithPattern:pair[1]
                                       options:NSRegularExpressionCaseInsensitive error:nil]]];
@@ -158,7 +158,7 @@ static NSString *discipline(NSString *title, NSString *category) {
   if (_start && _stop && _channel.length && _title.length && [_stop timeIntervalSinceDate:_date] > 0 &&
       [_start timeIntervalSinceDate:_date] < 3 * 86400 && [_stop compare:_start] == NSOrderedDescending) {
     NSString *kind = discipline(_title, clean(_category).uppercaseString ?: @"");
-    BOOL extra = [_title rangeOfString:@"resum|magazine|previa|prèvia|sorteo|tertulia|análisis|estudio estadio|noticias|postpartido|highlights|planeta f[uú]tbol"
+    BOOL extra = [_title rangeOfString:@"resum|gala|bal[oó]n de oro|ballon d.or|repetici[oó]n|diferido|magazine|previa|prèvia|sorteo|tertulia|análisis|estudio estadio|noticias|postpartido|highlights|planeta f[uú]tbol"
                                options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
     if (!kind.length && [_start timeIntervalSinceDate:_date] >= 86400) {
       _channel = nil;
@@ -179,6 +179,7 @@ static NSString *discipline(NSString *title, NSString *category) {
       self.schedule[_channel] = [NSMutableArray array];
     [self.schedule[_channel] addObject:@{
       @"discipline" : kind,
+      @"category" : clean(_category).uppercaseString ?: @"",
       @"extra" : @(extra),
       @"start" : _start,
       @"end" : _stop,
@@ -660,4 +661,67 @@ NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
   [preferred unionOrderedSet:ids];
   [preferred unionOrderedSet:sd];
   return preferred.array;
+}
+
+NSTimeInterval MPGCFixtureDuration(NSDictionary *game) {
+  return ([game[@"fixture"] isEqual:@"Copa del Rey"] ? 180 : 135) * 60;
+}
+
+// A kickoff is an estimate. Only XMLTV can tell us what a channel currently lists.
+NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, NSDate *now) {
+  NSMutableArray *rows = [NSMutableArray array];
+  void (^add)(NSString *, NSArray *) = ^(NSString *name, NSArray *items) {
+    if (items.count)
+      [rows addObject:@{@"name":name, @"kind":@"tv", @"items":items}];
+  };
+  NSMutableArray *on = [NSMutableArray array], *soon = [NSMutableArray array], *stations = [NSMutableArray array];
+  NSMutableDictionary *current = [NSMutableDictionary dictionary], *groups = [NSMutableDictionary dictionary];
+  for (NSDictionary *game in schedule) {
+    NSTimeInterval dt = [game[@"start"] timeIntervalSinceDate:now];
+    if (dt < -MPGCFixtureDuration(game)) continue;
+    if (dt <= 0) {
+      NSMutableDictionary *item = [game mutableCopy];
+      item[@"started"] = @YES;
+      [on addObject:item];
+    } else {
+      NSString *league = game[@"fixture"];
+      if (!groups[league]) groups[league] = [NSMutableArray array];
+      [groups[league] addObject:game];
+      if (dt < 86400) [soon addObject:game];
+    }
+  }
+  for (NSDictionary *e in events) {
+    if (!e[@"start"] || (![e[@"sport"] boolValue] && ![e[@"group"] isEqual:@"Deportivos"])) continue;
+    if ([e[@"live"] boolValue]) current[e[@"id"]] = e[@"name"];
+    if ([@[@"FILM", @"SERIES"] containsObject:e[@"category"] ?: @""]) continue;
+    if ([e[@"live"] boolValue]) {
+      [on addObject:e];
+    } else {
+      [soon addObject:e];
+    }
+  }
+  for (NSDictionary *ch in channels) {
+    if (![ch[@"group"] isEqual:@"Deportivos"]) continue;
+    NSMutableDictionary *tile = [ch mutableCopy];
+    tile[@"sport"] = @YES;
+    tile[@"next"] = current[ch[@"id"]] ?: @"Ver canal";
+    [stations addObject:tile];
+  }
+  [soon sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
+  add(@"Ahora en deportes", on);
+  add(@"Canales deportivos", stations);
+  // The full guide remains searchable in the discipline and competition rows.
+  add(@"Próximas emisiones", [soon subarrayWithRange:NSMakeRange(0, MIN(24, soon.count))]);
+  for (NSString *league in [NSOrderedSet orderedSetWithArray:[schedule valueForKey:@"fixture"]])
+    add(league, groups[league]);
+  for (NSDictionary *e in soon) {
+    if (e[@"fixture"]) continue;
+    NSString *key = [e[@"extra"] boolValue] ? @"Programas y galas" : e[@"discipline"];
+    if (!key.length || [key isEqual:@"Deportes"]) key = @"Otros deportes";
+    if (!groups[key]) groups[key] = [NSMutableArray array];
+    [groups[key] addObject:e];
+  }
+  for (NSString *key in @[@"Motor", @"Baloncesto", @"Raqueta", @"Fútbol", @"Otros deportes", @"Programas y galas"])
+    add(key, groups[key]);
+  return rows;
 }

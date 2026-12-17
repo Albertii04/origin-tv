@@ -19,3 +19,6 @@ NSArray *MPGCCopa(NSData *data);
 NSArray *MPGCUpcoming(NSArray *liga, NSArray *uefa, NSArray *fallback, NSDate *now);
 NSArray *MPGCMatchChannels(NSDictionary *game, NSString *html);
 NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys);
+
+NSTimeInterval MPGCFixtureDuration(NSDictionary *game);
+NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, NSDate *now);

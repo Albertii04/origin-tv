@@ -5,7 +5,7 @@ struct GuideTile: View {
     let background: UIImage?
     let focused: Bool
     private var hero: Bool { parts[0] == "1" }
-    private var playable: Bool { parts[1] == "1" }
+    private var playable: Bool { parts[1] != "0" }
     private var accent: Color { parts[2] == "1" ? .mint : Color(red: 0.67, green: 0.79, blue: 1) }
     private var progress: Double { Double(parts[3]) ?? -1 }
 
@@ -26,7 +26,7 @@ struct GuideTile: View {
             Spacer(minLength: 0)
             if playable {
                 HStack(spacing: 36) {
-                    Label("Ver ahora", systemImage: "play.fill").font(.system(size: 27, weight: .semibold))
+                    Label(parts[1] == "2" ? "Ver ficha" : "Ver ahora", systemImage: parts[1] == "2" ? "info.circle" : "play.fill").font(.system(size: 27, weight: .semibold))
                         .frame(width: 214, height: 65).foregroundStyle(focused ? Color.black : Color.white)
                         .background(focused ? .white : .white.opacity(0.15), in: Capsule())
                     bar.frame(width: 287)

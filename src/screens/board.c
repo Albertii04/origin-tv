@@ -3610,9 +3610,14 @@ static void board_tick(float dt) {
   int fo = focusOn(b), vi = fo ? b->rowIdx : first_visible_row(b, 0, 1);
   if (vi < 0)
     vi = 0;
+#if SB_REMOTE_PAD
+  // The hero, section picker and first shelf fit together on tvOS.
+  if (b->dtype == 5 && b->n && b->rows[0].mpRole == MP_FEATURE)
+    vi = vi <= 2 ? 0 : vi - 1;
+#endif
   float y = 0;
   if (fo)
-    for (int i = 0; i < b->rowIdx; i++)
+    for (int i = 0; i < vi; i++)
       if (!b->rows[i].hidden)
         y += row_h(&b->rows[i]);
 #if SB_PRECISE_POINTER_NAV

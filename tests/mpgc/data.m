@@ -42,6 +42,30 @@ int main(int argc, char **argv) {
     assert([a[3][@"extra"] boolValue] && [a[3][@"name"] containsString:@"Norte - Sur"]);
     assert([a[4][@"discipline"] isEqual:@"Fútbol"] && ![a[4][@"live"] boolValue]);
     assert([[g eventsAt:[now dateByAddingTimeInterval:172800]][0][@"live"] boolValue]);
+    NSString *sportXML = @"<tv><programme channel='2' start='19700101000000 +0000' stop='19700101010000 +0000'>"
+      @"<title>Fórmula 1</title></programme>"
+      @"<programme channel='1' start='19700101000000 +0000' stop='19700101010000 +0000'>"
+      @"<title>Especial sin categoría</title></programme>"
+      @"<programme channel='2' start='19700101010000 +0000' stop='19700101020000 +0000'>"
+      @"<title>Gala del Balón de Oro</title></programme></tv>";
+    g = [MPGCGuide guide:[sportXML dataUsingEncoding:4] at:now];
+    g.channels = @[c[0], @{@"id":@"2", @"name":@"Dos", @"group":@"Generalistas"},
+                   @{@"id":@"3", @"name":@"Tres", @"group":@"Deportivos"}];
+    NSArray *sports = MPGCSportsRows([g eventsAt:now], g.channels, @[], now);
+    assert([sports[0][@"items"] count] == 2 && [sports[0][@"items"][1][@"discipline"] isEqual:@"Motor"]);
+    assert([sports[1][@"items"] count] == 2 && [sports[1][@"items"][0][@"next"] isEqual:@"Especial sin categoría"]);
+    assert([sports[1][@"items"][1][@"next"] isEqual:@"Ver canal"]);
+    assert([sports[2][@"items"][0][@"name"] containsString:@"Balón de Oro"]);
+    assert([sports.lastObject[@"name"] isEqual:@"Programas y galas"]);
+    NSDictionary *film = @{@"start":now, @"live":@YES, @"group":@"Deportivos", @"category":@"FILM",
+                           @"id":@"1", @"name":@"Película"};
+    sports = MPGCSportsRows(@[film], c, @[], now);
+    assert(sports.count == 1 && [sports[0][@"items"][0][@"next"] isEqual:@"Película"]);
+    NSDictionary *cupGame = @{@"start":now, @"fixture":@"Copa del Rey"};
+    NSDictionary *liga = @{@"start":now, @"fixture":@"LaLiga"};
+    sports = MPGCSportsRows(@[], @[], @[cupGame, liga], [now dateByAddingTimeInterval:150 * 60]);
+    assert(sports.count == 1 && [sports[0][@"items"] count] == 1 && [sports[0][@"items"][0][@"started"] boolValue]);
+    assert(!MPGCSportsRows(@[], @[], @[cupGame], [now dateByAddingTimeInterval:181 * 60]).count);
     NSString *fixturesJSON = @"{\"matches\":[{\"league\":\"Spain La Liga\",\"sport\":\"Football\","
       @"\"team1\":\"Norte\",\"team2\":\"Sur\",\"startTimestamp\":3600000,"
       @"\"channels\":[{\"language\":\"ES\",\"links\":[\"https://test.invalid/player\"]}]},"
