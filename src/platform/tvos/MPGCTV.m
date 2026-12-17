@@ -6,6 +6,7 @@
 #include "NativeScene.h"
 #include "core/app.h"
 #include "core/hit.h"
+#include "core/video.h"
 #include "core/keys.h"
 #include "core/prof.h"
 #include "core/stprof.h"
@@ -342,15 +343,150 @@ static NSString *aceKey;
 static BOOL acePlaying;
 static __weak UIAlertController *aceProgress;
 
+static NSMutableArray<NSString *> *aceQueue;
+static NSString *aceTitle;
+static NSUInteger aceRevision;
+static BOOL aceAuto, aceRetry;
+static double aceLastTime, aceMovedAt;
+
+static double aceGrace;
+#define ACE_SLOTS 3
+static NSString *pendingID[ACE_SLOTS];
+static void *pendingAce[ACE_SLOTS];
+static NSString *pendingKey[ACE_SLOTS];
+static double pendingSince[ACE_SLOTS];
+
+static void clearProbes(void) {
+  for (int i = 0; i < ACE_SLOTS; ++i) {
+    if (pendingAce[i])
+      mpgc_ace_stop(pendingAce[i]);
+    pendingAce[i] = NULL;
+    pendingKey[i] = pendingID[i] = nil;
+  }
+  aceQueue = nil;
+  aceGrace = 0;
+}
 static void stopAce(void) {
+  ++aceRevision;
+  clearProbes();
   if (aceHandle)
     mpgc_ace_stop(aceHandle);
   aceHandle = NULL;
-  acePlaying = NO;
-  aceKey = nil;
+  acePlaying = aceAuto = aceRetry = NO;
+  aceKey = aceTitle = nil;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
   aceProgress = nil;
 }
+
+static void showAceProgress(NSString *text) {
+  UIAlertController *progress = [UIAlertController alertControllerWithTitle:aceTitle
+      message:text preferredStyle:UIAlertControllerStyleAlert];
+  aceProgress = progress;
+  [progress addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    aceProgress = nil;
+    stopAce();
+  }]];
+  [mp_presenter() presentViewController:progress animated:YES completion:nil];
+}
+
+static void startFixture(NSDictionary *game) {
+  stopAce();
+  aceAuto = YES;
+  aceTitle = game[@"name"];
+  NSUInteger rev = aceRevision;
+  showAceProgress(@"Consultando los canales de España…\nLa reproducción P2P comparte tu IP con otros pares.");
+  BOOL cup = [game[@"fixture"] isEqual:@"Champions"];
+  NSString *url = [@"https://www.futbolenlatv.es/competicion/" stringByAppendingString:cup ? @"liga-campeones" : @"la-liga"];
+  NSArray *feeds = [NSArray arrayWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"]];
+  NSMutableArray *urls = [NSMutableArray arrayWithObject:url];
+  for (NSString *feed in feeds)
+    if ([feed isKindOfClass:NSString.class] && [feed hasPrefix:@"https://"] && urls.count < 7)
+      [urls addObject:feed];
+  NSMutableArray *results = [NSMutableArray array];
+  for (NSUInteger i = 0; i < urls.count; ++i)
+    [results addObject:@""];
+  __block NSUInteger left = urls.count;
+  for (NSUInteger i = 0; i < urls.count; ++i) {
+    download([NSURL URLWithString:urls[i]], 6, ^(NSData *data) {
+      if (rev != aceRevision)
+        return;
+      if (data.length && data.length <= 3000000)
+        results[i] = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+      if (--left)
+        return;
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *keys = MPGCMatchChannels(game, results.firstObject);
+        NSArray *ids = keys.count ? MPGCAceIDs([results subarrayWithRange:NSMakeRange(1, results.count-1)], keys) : @[];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (rev != aceRevision)
+            return;
+          if (!ids.count) {
+            stopAce();
+            toast(keys.count ? "Sin fuentes para este canal." : "No se ha podido confirmar el canal de este partido.", 4500, NULL);
+            return;
+          }
+          aceQueue = [ids mutableCopy];
+          aceProgress.message = @"Comprobando vídeo y audio de los canales de España…";
+        });
+      });
+    });
+  }
+}
+
+static void raceAce(void) {
+  int active = 0, best = -1, top = 0;
+  double now = app_now();
+  for (int i = 0; i < ACE_SLOTS; ++i) {
+    int status = pendingAce[i] ? mpgc_ace_status(pendingAce[i]) : -1;
+    int language = status > 0 ? status >> 16 : 0;
+    if (pendingAce[i] && (status < 0 || (status > 0 && !language) ||
+        (!status && now - pendingSince[i] > 52))) {
+      mpgc_ace_stop(pendingAce[i]);
+      pendingAce[i] = NULL;
+      status = -1;
+    }
+    while (!pendingAce[i] && aceQueue.count) {
+      NSString *cid = aceQueue.firstObject;
+      [aceQueue removeObjectAtIndex:0];
+      pendingKey[i] = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+      pendingID[i] = cid;
+      pendingSince[i] = now;
+      pendingAce[i] = mpgc_ace_start(cid.UTF8String, pendingKey[i].UTF8String);
+    }
+    if (pendingAce[i])
+      ++active;
+    if (status > 0 && language > top) {
+      top = language;
+      best = i;
+    }
+  }
+  if (!active) {
+    if (aceRetry)
+      player_close();
+    stopAce();
+    toast("No hay vídeo disponible con audio compatible. Inténtalo más tarde.", 5000, NULL);
+    return;
+  }
+  if (best < 0)
+    return;
+  if (!aceGrace)
+    aceGrace = now + 3;
+  if (top < 2 && active > 1 && now < aceGrace)
+    return;
+  // Retry interrupted probes before moving on to the untested tail. A selected
+  // ID is never put back, so a failed channel cannot loop indefinitely.
+  NSMutableArray *rest = [NSMutableArray array];
+  for (int i = 0; i < ACE_SLOTS; ++i)
+    if (i != best && pendingAce[i] && pendingID[i])
+      [rest addObject:pendingID[i]];
+  [rest addObjectsFromArray:aceQueue];
+  aceHandle = pendingAce[best];
+  pendingAce[best] = NULL;
+  aceKey = pendingKey[best];
+  clearProbes();
+  aceQueue = rest;
+}
+
 
 static void startAce(NSString *input) {
   NSString *cid = [input.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -368,14 +504,8 @@ static void startAce(NSString *input) {
     toast("No se pudo iniciar Outpace.", 3000, NULL);
     return;
   }
-  UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Ace Stream"
-      message:@"Buscando la señal P2P…" preferredStyle:UIAlertControllerStyleAlert];
-  aceProgress = progress;
-  [progress addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-    aceProgress = nil;
-    stopAce();
-  }]];
-  [mp_presenter() presentViewController:progress animated:YES completion:nil];
+  aceTitle = @"Ace Stream";
+  showAceProgress(@"Buscando la señal P2P…");
 }
 
 static void promptAce(void) {
@@ -400,15 +530,42 @@ static void promptAce(void) {
 }
 
 static void tickAce(void) {
-  if (!aceHandle)
+  if (!aceHandle && !aceAuto)
     return;
   if (app_away() || (acePlaying ? !player_open() : !onGuide())) {
     stopAce();
     return;
   }
-  if (acePlaying || aceProgress.isBeingPresented)
+  if (aceProgress.isBeingPresented)
     return;
-  int port = mpgc_ace_status(aceHandle);
+  if (acePlaying && !aceRetry) {
+    if (!aceAuto)
+      return;
+    double clock = video_reported_time();
+    if (video_pause_intent() || player_paused() || clock > aceLastTime + .1) {
+      aceLastTime = clock;
+      aceMovedAt = app_now();
+      return;
+    }
+    if (app_now() - aceMovedAt < (aceLastTime > 0 ? 10 : 20))
+      return;
+    if (!aceQueue.count) {
+      player_close();
+      stopAce();
+      toast("Se ha perdido la señal y no hay más alternativas.", 4000, NULL);
+      return;
+    }
+    mpgc_ace_stop(aceHandle);
+    aceHandle = NULL;
+    aceRetry = YES;
+    toast("Se ha interrumpido la señal. Buscando otra emisión…", 4000, NULL);
+  }
+  if (!aceHandle && aceQueue)
+    raceAce();
+  if (!aceHandle)
+    return;
+  int status = mpgc_ace_status(aceHandle);
+  int port = status < 0 ? -1 : status & 0xffff;
   if (port < 0) {
     stopAce();
     toast("No se encontró una señal disponible para ese ID.", 4500, NULL);
@@ -417,8 +574,11 @@ static void tickAce(void) {
     aceProgress = nil;
     Stream stream = {0};
     snprintf(stream.url, sizeof stream.url, "http://127.0.0.1:%d/%s.ts", port, aceKey.UTF8String);
-    snprintf(stream.title, sizeof stream.title, "Ace Stream");
+    snprintf(stream.title, sizeof stream.title, "%s", aceTitle.UTF8String);
     snprintf(stream.name, sizeof stream.name, "Outpace");
+    aceLastTime = -1;
+    aceMovedAt = app_now();
+    aceRetry = NO;
     acePlaying = YES;
     app_play(&stream, "tv", "mpgc-live", "mpgc-live", 1);
   }
@@ -929,8 +1089,16 @@ static void fillItem(NSDictionary *it, Item *out) {
 }
 - (void)play:(NSDictionary *)entry {
   if (entry[@"fixture"]) {
+#if MPGC_OUTPACE
+    NSTimeInterval until = [entry[@"start"] timeIntervalSinceNow];
+    if (until <= 300 && until >= -135 * 60 && [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"]) {
+      startFixture(entry);
+      return;
+    }
+#endif
     NSString *info = [NSString stringWithFormat:@"%@   ·   %@\n%@\n\n%@", entry[@"fixture"], airtime(entry),
-                      entry[@"station"], entry[@"description"]];
+                      entry[@"station"], [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"] ?
+                      @"Desde 5 minutos antes del inicio, pulsa el partido para buscar una señal P2P. Otros pares podrán ver tu IP." : entry[@"description"]];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
                                                            preferredStyle:UIAlertControllerStyleAlert];
 #if MPGC_OUTPACE

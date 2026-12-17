@@ -16,3 +16,5 @@ NSArray *MPGCSections(NSArray *items, NSString *format, NSString *genre, NSStrin
 // 0 LaLiga, 1 UEFA, 2 Sport HD schedule.
 NSArray *MPGCFixtures(NSData *data, int provider);
 NSArray *MPGCUpcoming(NSArray *liga, NSArray *uefa, NSArray *fallback, NSDate *now);
+NSArray *MPGCMatchChannels(NSDictionary *game, NSString *html);
+NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys);

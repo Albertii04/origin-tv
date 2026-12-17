@@ -14,3 +14,11 @@ En TV en directo, selecciona Ace Stream e introduce un ID hexadecimal de 40 cara
 El cliente solicita el primer bloque con un límite de 60 segundos. El puerto temporal solo escucha en 127.0.0.1. El reproductor recibe MPEG-TS en una conexión con una ruta aleatoria de un solo uso. Salir cancela la tarea. No se incluye un catálogo de canales ni credenciales. Comprueba el idioma en las pistas disponibles de cada emisión.
 
 Para probarlo usa una emisión en directo autorizada. Verifica que un ID inválido se rechace antes de conectar, que Cancelar vuelva a la guía y que tras abrir una emisión el tiempo avance. Una prueba local con vídeo sintético solo valida el transporte y el reproductor. La resolución pública del ID y el acceso a los pares requieren pruebas independientes.
+
+## Selección por partido
+
+Para activar la selección automática en una compilación personal, coloca MatchSources.plist en MPGC_OUTPACE_DIR antes del empaquetado. Es un array de hasta seis URL HTTPS de listas M3U de confianza con emisiones autorizadas. El archivo queda dentro de la aplicación y no debe contener secretos. Solo se extraen identificadores hexadecimales de Ace Stream de canales reconocidos, sin ejecutar complementos ni usar directamente las URL de los reproductores.
+
+La ventana de selección va de cinco minutos antes del inicio a 135 minutos después. El canal se contrasta con la fecha y hora de Madrid y los dos equipos en Fútbol en la TV. Los números de canal se conservan. Se prueban hasta tres señales a la vez y se incorporan las siguientes cuando alguna falla. Outpace exige al menos 384 KiB y dos inicios de paquetes de vídeo del mismo PID. Los descriptores de audio español tienen prioridad. Si no se conoce el idioma, se esperan tres segundos adicionales cuando hay otras opciones. Un canal etiquetado solo con otro idioma se descarta. Esto no identifica el acento ni garantiza que el canal emita el partido anunciado.
+
+La reproducción se comprueba por avance del reloj del decodificador. Si tras arrancar no avanza durante diez segundos y no está pausada, se busca otro candidato sin repetir los ya seleccionados. Un arranque sin avance tiene veinte segundos de margen. Al volver atrás se detiene la sesión.

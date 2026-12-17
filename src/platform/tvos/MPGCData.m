@@ -491,3 +491,112 @@ NSArray *MPGCSections(NSArray *items, NSString *format, NSString *genre, NSStrin
   }
   return rows;
 }
+// Compare the local kickoff in Spain and both teams before accepting a numbered feed.
+static NSSet *teamTokens(NSString *team) {
+  NSString *fold = [team.lowercaseString stringByFoldingWithOptions:NSDiacriticInsensitiveSearch
+                                                           locale:[NSLocale localeWithLocaleIdentifier:@"es_ES"]];
+  NSMutableSet *words = [NSMutableSet set];
+  for (NSString *word in [fold componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet])
+    if (word.length >= 4 && ![@[@"club", @"real", @"city", @"united", @"madrid", @"atletico", @"deportivo"] containsObject:word])
+      [words addObject:word];
+  return words;
+}
+
+static BOOL sameClub(NSString *a, NSString *b) {
+  if ([a localizedCaseInsensitiveCompare:b] == NSOrderedSame)
+    return YES;
+  if (([a isEqual:@"RC Deportivo"] && [b isEqual:@"Deportivo"]) ||
+      ([a isEqual:@"Shakhtar"] && [b isEqual:@"Shakhtar Donetsk"]))
+    return YES;
+  if ([a containsString:@"Madrid"] || [b containsString:@"Madrid"]) {
+    if (![a containsString:@"Madrid"] || ![b containsString:@"Madrid"])
+      return NO;
+    return [a containsString:@"Real"] == [b containsString:@"Real"];
+  }
+  return [teamTokens(a) intersectsSet:teamTokens(b)];
+}
+
+NSArray *MPGCMatchChannels(NSDictionary *game, NSString *html) {
+  NSArray *teams = [game[@"name"] componentsSeparatedByString:@" – "];
+  if (teams.count != 2 || !html.length || html.length > 3000000 || !game[@"start"])
+    return @[];
+  NSDateFormatter *fmt = [NSDateFormatter new];
+  fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  fmt.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Madrid"];
+  fmt.dateFormat = @"dd/MM/yyyy";
+  NSString *day = [fmt stringFromDate:game[@"start"]];
+  fmt.dateFormat = @"HH:mm";
+  NSString *time = [fmt stringFromDate:game[@"start"]];
+  BOOL today = NO, cup = [game[@"fixture"] isEqual:@"Champions"];
+  NSRegularExpression *clubs = [NSRegularExpression regularExpressionWithPattern:@"<span title=\"([^\"]+)\"" options:0 error:nil];
+  NSRegularExpression *channels = [NSRegularExpression regularExpressionWithPattern:
+      @"<li [^>]*title=\"(M\\+ Liga de Campeones|M\\+ LALIGA|DAZN LaLiga)(?: ([1-9][0-9]?))?(?: \\([^\"<>]+\\))?\"" options:0 error:nil];
+  for (NSString *block in [html componentsSeparatedByString:@"<tr"]) {
+    NSString *row = [block componentsSeparatedByString:@"</tr>"].firstObject;
+    if ([row containsString:@"cabeceraTabla"]) {
+      today = [row containsString:day];
+      continue;
+    }
+    if (!today || ![row containsString:time])
+      continue;
+    NSArray *names = [clubs matchesInString:row options:0 range:NSMakeRange(0, row.length)];
+    if (names.count < 2)
+      continue;
+    NSString *home = [row substringWithRange:[names[names.count-2] rangeAtIndex:1]];
+    NSString *away = [row substringWithRange:[names.lastObject rangeAtIndex:1]];
+    if (!sameClub(teams[0], home) || !sameClub(teams[1], away))
+      continue;
+    NSMutableOrderedSet *keys = [NSMutableOrderedSet orderedSet];
+    for (NSTextCheckingResult *match in [channels matchesInString:row options:0 range:NSMakeRange(0, row.length)]) {
+      NSString *label = [row substringWithRange:[match rangeAtIndex:1]];
+      NSString *slug = [label hasPrefix:@"DAZN"] ? @"dazn-laliga" : [label hasSuffix:@"Campeones"] ? @"movistar-liga-campeones" : @"movistar-laliga";
+      if (cup != [slug hasSuffix:@"campeones"])
+        continue;
+      NSRange n = [match rangeAtIndex:2];
+      [keys addObject:[slug stringByAppendingString:n.location == NSNotFound ? @"1" : [row substringWithRange:n]]];
+    }
+    return keys.array;
+  }
+  return @[];
+}
+
+// Only take content IDs. Never fetch playlist-provided HTTP addresses or run any scripts.
+NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
+  NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet], *sd = [NSMutableOrderedSet orderedSet];
+  NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:
+      @"^(?:[0-9]+ +)?(?:M\\+ +)?(DAZN LA ?LIGA|LALIGA|LIGA DE CAMPEONES)(?: TV)?(?: ([0-9]+))?(?: (?:FHD|HD|SD|4K))?$"
+      options:0 error:nil];
+  NSRegularExpression *link = [NSRegularExpression regularExpressionWithPattern:
+      @"^(?:acestream://|http://127\\.0\\.0\\.1:6878/ace/manifest\\.m3u8\\?id=)([a-fA-F0-9]{40})$" options:0 error:nil];
+  NSMutableOrderedSet *preferred = [NSMutableOrderedSet orderedSet];
+  for (NSString *list in lists) {
+    BOOL priority = NO;
+    if (list.length > 1500000)
+      continue;
+    NSString *name = nil;
+    for (NSString *raw in [list componentsSeparatedByString:@"\n"]) {
+      NSString *line = clean(raw);
+      if ([line hasPrefix:@"#EXTINF:"]) {
+        priority = [line containsString:@"group-title=\"DAZN\""] || [line hasSuffix:@"--> SPORT TV"] || [line containsString:@"group-title=\"MOVISTAR\""];
+        name = clean([[line componentsSeparatedByString:@","].lastObject componentsSeparatedByString:@" -->"].firstObject).uppercaseString;
+        continue;
+      }
+      if (!name || !line.length || [line hasPrefix:@"#"])
+        continue;
+      NSString *title = name;
+      name = nil;
+      NSTextCheckingResult *m = [pattern firstMatchInString:title options:0 range:NSMakeRange(0,title.length)];
+      NSTextCheckingResult *v = [link firstMatchInString:line options:0 range:NSMakeRange(0,line.length)];
+      if (!m || !v)
+        continue;
+      NSString *brand = [title substringWithRange:[m rangeAtIndex:1]];
+      NSString *slug = [brand hasPrefix:@"DAZN"] ? @"dazn-laliga" : [brand hasSuffix:@"CAMPEONES"] ? @"movistar-liga-campeones" : @"movistar-laliga";
+      NSRange n = [m rangeAtIndex:2];
+      if ([keys containsObject:[slug stringByAppendingString:n.location == NSNotFound ? @"1" : [title substringWithRange:n]]])
+        [([title hasSuffix:@" SD"] ? sd : priority ? preferred : ids) addObject:[line substringWithRange:[v rangeAtIndex:1]].lowercaseString];
+    }
+  }
+  [preferred unionOrderedSet:ids];
+  [preferred unionOrderedSet:sd];
+  return preferred.array;
+}

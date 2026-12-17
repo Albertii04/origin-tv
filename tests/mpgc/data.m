@@ -63,6 +63,21 @@ int main(int argc, char **argv) {
     assert(!MPGCUpcoming(league, nil, backup, [now dateByAddingTimeInterval:20000]).count);
     assert(!MPGCFixtures([@"{}" dataUsingEncoding:4], 0).count);
 
+    NSString *grid = @"<tr class=\"cabeceraTabla\"><td>01/01/1970</td></tr>"
+      @"<tr><td>02:00</td><span title=\"Norte\"></span><span title=\"Sur\"></span>"
+      @"<li title=\"M+ LALIGA 2 (M57 O112)\"></li></tr>";
+    NSArray *keys = MPGCMatchChannels(league[0], grid);
+    assert(keys.count == 1 && [keys[0] isEqual:@"movistar-laliga2"]);
+    assert(!MPGCMatchChannels(league[0], [grid stringByReplacingOccurrencesOfString:@"Norte" withString:@"Este"]).count);
+    assert(!MPGCMatchChannels(league[0], [grid stringByReplacingOccurrencesOfString:@"02:00" withString:@"02:30"]).count);
+    NSString *playlist = @"#EXTM3U\n#EXTINF:-1, 01 M+ LALIGA\nacestream://1111111111111111111111111111111111111111\n"
+      @"#EXTINF:-1, 02 M+ LALIGA 2\nacestream://2222222222222222222222222222222222222222\n"
+      @"#EXTINF:-1, M+ LALIGA 2\nhttps://test.invalid/?id=3333333333333333333333333333333333333333\n"
+      @"#EXTINF:-1, M+ LALIGA 2\nacestream://bad\n"
+      @"#EXTINF:-1, M+ LALIGA 2 SD --> example\nhttp://127.0.0.1:6878/ace/manifest.m3u8?id=4444444444444444444444444444444444444444";
+    NSArray *ids = MPGCAceIDs(@[playlist,playlist],keys);
+    assert(ids.count == 2 && [ids.firstObject hasPrefix:@"222"] && [ids.lastObject hasPrefix:@"444"]);
+
     // A provider can return duplicates and partial records. Keep the whole feed accessible even with sparse metadata.
     NSArray *sample = @[
       @{@"id" : @"A",
