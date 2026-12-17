@@ -5,6 +5,8 @@
    (GLES2) and the Mac preview (OpenGL 2.1). */
 #ifndef SB_GFX_H
 #define SB_GFX_H
+void gfx_tilt(float cx,float cy,float dx,float dy);
+void gfx_tilt_end(void);
 #include <stdint.h>
 #include "ui/gl.h"
 

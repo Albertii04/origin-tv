@@ -1,3 +1,4 @@
+#include "platform/tvos/remote.h"
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
@@ -770,9 +771,15 @@ static const char *chipLabel(int i) {
                               : T("My List");
 }
 int app_catalogue_on(void) {
+#if SB_REMOTE_PAD
+  return 0;
+#endif
   return strcmp(store_get("catalogueTab", "true"), "false") != 0;
 }
 int app_anime_on(void) {
+#if SB_REMOTE_PAD
+  return 1;
+#endif
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
 int app_disc_tab_on(int t) {
@@ -1661,10 +1668,11 @@ void app_go(Scr s, const void *params, int noStack) {
     fprintf(stderr, "[nav] %d -> %d xf %d shared %d splash %d at %.3f\n", old, s, xf, shared, app_splash_done, NOW);
   if (xf) {
     xinLib = s == SCR_LIB;
-    timer_start(&xin, s == SCR_LIB ? 0.45f : 0.38f);
+    timer_start(&xin, tv_reduce_motion() ? .18f : .52f);
     xmv = navf;
+    if (tv_reduce_motion()) xmv.kind=NAV_NONE;
     if (xmv.kind)
-      timer_start(&xmvT, xmv.kind == NAV_SLIDE ? 0.45f : 0.4f);
+      timer_start(&xmvT, xmv.kind == NAV_SLIDE ? .54f : .52f);
     else
       xmvT.on = 0;
   }
@@ -2919,11 +2927,11 @@ static void page_draw(void) {
              !sx_flying(); /* the hand-over's move: the incoming screen as a whole, one transform (not while a logo
                               flies across: its landing spot must hold still, or it dips and comes back) */
     if (mv) {
-      float k = ease_apply(EASE_CSS_EASEOUT, timer_x(&xmvT));
+      float k = ease_apply(EASE_TV, timer_x(&xmvT));
       if (xmv.kind == NAV_SLIDE)
         gfx_offset_push(90 * xmv.dx * (1 - k), 0);
       else {
-        float s0 = xmv.kind == NAV_ZOOM ? 0.9f : 1.07f, sc = s0 + (1 - s0) * k;
+        float s0 = xmv.kind == NAV_ZOOM ? 0.946f : 1.046f, sc = s0 + (1 - s0) * k;
         gfx_scale_push(sc, sc, xmv.x, xmv.y);
       }
     }

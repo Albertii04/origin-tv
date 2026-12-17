@@ -7,6 +7,7 @@
 
 typedef enum {
   EASE_OUT = 0,
+  EASE_TV,
   EASE_IN_OUT,
   EASE_OUT_BACK,
   EASE_LINEAR,
@@ -27,6 +28,7 @@ typedef struct {
   float t, dur; /* seconds elapsed / duration */
   Ease ease;
   int on;
+  float velocity;
 } Tween;
 
 static inline float ease_apply(Ease e, float x) {
@@ -35,6 +37,8 @@ static inline float ease_apply(Ease e, float x) {
   if (x >= 1)
     return 1;
   switch (e) {
+  case EASE_TV:
+    return ease_bezier(.23f,.58f,.26f,1.f,x);
   case EASE_LINEAR:
     return x;
   case EASE_IN_OUT:
@@ -72,6 +76,7 @@ static inline float ease_apply(Ease e, float x) {
  * screen before it lets the TV's decoder go or starts the next */
 extern unsigned anim_moves;
 static inline void tween_set(Tween *t, float v) {
+  t->velocity=0;
   t->from = t->to = t->v = v;
   t->on = 0;
   t->t = 0;
@@ -79,6 +84,8 @@ static inline void tween_set(Tween *t, float v) {
 static inline void tween_to(Tween *t, float target, float dur, Ease e) {
   if (t->to == target && (t->on || t->v == target))
     return;
+  if (!t->on || e!=EASE_TV || t->ease!=e || (target-t->v)*t->velocity<0)
+    t->velocity=0;
   t->from = t->v;
   t->to = target;
   t->t = 0;
@@ -102,7 +109,16 @@ static inline int tween_tick(Tween *t, float dt) {
     t->on = 0;
     return 1;
   }
-  t->v = t->from + (t->to - t->from) * ease_apply(t->ease, x);
+  if (t->ease == EASE_TV) {
+    // Preserve speed on repeated input, decelerate without overshooting.
+    float omega=7.6f/t->dur, decay=expf(-omega*dt), delta=t->v-t->to;
+    float lim=omega*fabsf(delta);
+    float v=fmaxf(-lim,fminf(lim,t->velocity));
+    float q=(v+omega*delta)*dt;
+    t->velocity=(v-omega*q)*decay;
+    t->v=t->to+(delta+q)*decay;
+  } else
+    t->v = t->from + (t->to - t->from) * ease_apply(t->ease, x);
   return 1;
 }
 static inline int tween_done(const Tween *t) {
@@ -160,6 +176,6 @@ static inline float clampf(float v, float a, float b) {
 }
 /* one glide for every highlight, pill and ring that moves with the focus (sheets, menu, seasons, Library, top bar,
    episodes, faces): the same curve and time everywhere, so nothing moves differently */
-#define GLIDE_EASE EASE_ROW
-#define GLIDE_DUR 0.28f
+#define GLIDE_EASE EASE_TV
+#define GLIDE_DUR 0.36f
 #endif

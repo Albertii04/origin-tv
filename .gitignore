@@ -6,3 +6,16 @@ dist/
 /packaging/tizen/**/obj/
 __pycache__/
 *.pyc
+
+# Personal signing and local media configuration
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.ipa
+*.xcuserstate
+xcuserdata/
+*.m3u
+*.m3u8
+.env
+keys.env

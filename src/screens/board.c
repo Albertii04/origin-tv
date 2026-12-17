@@ -1,3 +1,4 @@
+#include "platform/tvos/remote.h"
 #include "core/saved_collections.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
@@ -502,8 +503,8 @@ static void row_set_def(Row *r, const CatalogDef *def) {
 static void slide_row_k(Row *r, int force) {
   float off = r->col > 0 ? r->col * step_of(r) : 0;
   if (force || !app_ptr_hold()) {
-    tween_to(&r->off, off, 0.18f, EASE_ROW);
-    tween_to(&r->pos, r->col > 0 ? (float)r->col : 0, 0.18f, EASE_ROW);
+    tween_to(&r->off, off, tv_reduce_motion() ? 0 : .38f, EASE_TV);
+    tween_to(&r->pos, r->col > 0 ? (float)r->col : 0, tv_reduce_motion() ? 0 : .38f, EASE_TV);
   }
   if (r->popCol != r->col) {
     r->popCol = r->col;
@@ -1754,7 +1755,7 @@ static void hero_put(Board *b) {
   b->aheadDone = 0; /* Discover's layouts come and go with the content, while the hero is invisible */
   if (desc_ready(b, b->view.desc)) {
     b->fadeHold = 0;
-    tween_to(&b->heroA, 1, 0.20f, EASE_CSS_EASEOUT);
+    tween_to(&b->heroA, 1, 0.32f, EASE_CSS_EASEOUT);
   } else
     b->fadeHold = app_now() + 0.15; /* every line in the same fade */
 }
@@ -1763,7 +1764,7 @@ static void hero_apply(Board *b) {
     return;
   const Item *it = focused_of(b);
   if (!it) {
-    tween_to(&b->heroA, 0, 0.12f, EASE_CSS_EASEIN);
+    tween_to(&b->heroA, 0, 0.20f, EASE_CSS_EASEIN);
     b->heroSet = 0;
     const ColFolder *tf = tile_cur(b);
     if (b->cine)
@@ -1809,7 +1810,7 @@ static void hero_apply(Board *b) {
   b->heroPhase = HP_GATHER;
   b->heroT0 = app_now();
   b->fadeHold = 0;
-  tween_to(&b->heroA, 0, 0.12f, EASE_CSS_EASEIN);
+  tween_to(&b->heroA, 0, 0.20f, EASE_CSS_EASEIN);
   {
     char lu[512];
     logo_src(it, lu, sizeof lu);
@@ -1871,7 +1872,7 @@ static void hero_tick(Board *b, float dt) {
   double now = app_now(), el = now - b->heroT0;
   if (b->fadeHold > 0 && (now >= b->fadeHold || desc_ready(b, b->view.desc))) {
     b->fadeHold = 0;
-    tween_to(&b->heroA, 1, 0.20f, EASE_CSS_EASEOUT);
+    tween_to(&b->heroA, 1, 0.32f, EASE_CSS_EASEOUT);
   }
   if (b->heroPhase == HP_GATHER) {
     const Item *it = &b->hero;
@@ -1935,7 +1936,7 @@ static void hero_tick(Board *b, float dt) {
     b->heroPhase = HP_LATER_OUT;
     b->putAt = now + 0.14;
     b->fadeHold = 0;
-    tween_to(&b->heroA, 0, 0.12f, EASE_CSS_EASEIN);
+    tween_to(&b->heroA, 0, 0.20f, EASE_CSS_EASEIN);
     return;
   }
   if (b->heroPhase == HP_LATER_OUT && now >= b->putAt) {
@@ -3374,7 +3375,7 @@ static void board_tick(float dt) {
   else
 #endif
   {
-    tween_to(&b->hostY, -y, 0.22f, EASE_ROW);
+    tween_to(&b->hostY, -y, tv_reduce_motion() ? 0 : .43f, EASE_TV);
     tween_tick(&b->hostY, dt);
   }
   int nx = first_visible_row(b, vi + 1, 1);
@@ -3397,7 +3398,7 @@ static void board_tick(float dt) {
     if (r->closing)
       tween_to(&r->a, 0, 0.4f, EASE_CSS_EASEOUT); /* (its last title fades out with it, not in a flash) */
     else if (gone)
-      tween_to(&r->a, 0, 0.14f, EASE_CSS_EASEOUT);
+      tween_to(&r->a, 0, .32f, EASE_CSS_EASEOUT);
     else
       tween_to(&r->a, show ? 1 : 0, 0.28f, EASE_CSS_EASE);
     tween_tick(&r->a, dt);
@@ -4190,9 +4191,9 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       hold_trace_draw(x, cy, cw, ch, CARD_R, ease_apply(EASE_IN_OUT, hp));
     if (card_is_channel(&r->items.items[r->col]))
       lift_ring(lk, ox, cy, ow, ch, CARD_R); /* a channel's tile does not open: its focus is the lift and the ring */
-    lift_end(lk, ox, cy, ow, ch, CARD_R);
     if (b->cine && ek > 0.001f)
-      cine_card_art(&r->items.items[r->col], ox, cy, ow, ch, ek * (1 - sd), rtl);
+      cine_card_art(&r->items.items[r->col],ox,cy,ow,ch,ek*(1-sd),rtl);
+    lift_end(lk,ox,cy,ow,ch,CARD_R);
     if (ek >= 0.999f) {
       btr_card_rect(ox, cy + b->hostY.v + (spotk(b) ? b->spotY.v : 0), ow, ch);
       float va = btr_card_alpha();

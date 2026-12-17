@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Origin</string>
+	<string>MPGC.TV</string>
 	<key>CFBundleExecutable</key>
 	<string>Origin</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Origin</string>
+	<string>MPGC.TV</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
-	<string>15.0</string>
+	<string>17.0</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -36,7 +36,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>GPL-3.0. Not affiliated with Stremio or Nuvio.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Origin reaches addons and media servers on your local network.</string>
+	<string>MPGC.TV reaches addons and media servers on your local network.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIDeviceFamily</key>

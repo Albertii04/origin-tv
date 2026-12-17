@@ -46,9 +46,10 @@ enum {
 }; /* plain: no rounded corners, no soft edge: the cheapest fragment work (full-screen layers) */
 typedef struct {
   GLuint prog;
-  GLint aPos, aUv, aCol, aRect, aPar, uScale, uView, uTex;
+  GLint aPos, aUv, aCol, aRect, aPar, uScale, uView, uTex, uTilt;
 } Prog;
 static Prog progs[P_N];
+static float tilt[4];
 static int curProg = -1;
 static GLuint curTex;
 static int batchOpaque = 1, blendOn = 1;
@@ -80,10 +81,12 @@ static float curSx = 1, curSy = 1, curSox, curSoy;
 
 static const char *VS =
     "attribute vec2 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aRect; attribute vec4 aPar;\n"
-    "uniform float uScale; uniform vec2 uView;\n"
+    "uniform float uScale; uniform vec2 uView; uniform vec4 uTilt;\n"
     "varying vec2 vUv; varying vec4 vCol; varying vec4 vRect; varying vec4 vPar; varying vec2 vPos;\n"
     "void main(){ vUv=aUv; vCol=aCol; vRect=aRect; vPar=aPar; vPos=aPos;\n"
-    "  vec2 p = aPos * uScale; gl_Position = vec4(p.x / uView.x * 2.0 - 1.0, 1.0 - p.y / uView.y * 2.0, 0.0, 1.0); }\n";
+    "  vec2 q=aPos-uTilt.xy; vec2 r=uTilt.zw*0.138; float d=dot(q,r);\n"
+    "  float w=1.0+d/1120.0; vec2 p=((uTilt.xy+uTilt.zw*10.0)*w+q-0.5*d*r)*uScale;\n"
+    "  gl_Position=vec4(p.x/uView.x*2.0-w,w-p.y/uView.y*2.0,0.0,w); }\n";
 /* signed distance to the rounded rectangle, in layout units; soft = edge width (1 px of AA, or a blur) */
 static const char *FS_COMMON =
     "varying vec2 vUv; varying vec4 vCol; varying vec4 vRect; varying vec4 vPar; varying vec2 vPos;\n"
@@ -183,6 +186,7 @@ static int program(Prog *p, const char *fs) {
   p->aCol = glGetAttribLocation(p->prog, "aCol");
   p->aRect = glGetAttribLocation(p->prog, "aRect");
   p->aPar = glGetAttribLocation(p->prog, "aPar");
+  p->uTilt = glGetUniformLocation(p->prog, "uTilt");
   p->uScale = glGetUniformLocation(p->prog, "uScale");
   p->uView = glGetUniformLocation(p->prog, "uView");
   p->uTex = glGetUniformLocation(p->prog, "uTex");
@@ -395,6 +399,7 @@ static void va(GLint a, GLint n, GLenum t, GLboolean norm, const void *ptr) {
 static void use(int p) {
   Prog *P = &progs[p];
   glUseProgram(P->prog);
+  if (P->uTilt>=0) glUniform4fv(P->uTilt,1,tilt);
   glUniform1f(P->uScale, scl);
   glUniform2f(P->uView, (float)surfW, (float)surfH);
   if (P->uTex >= 0)
@@ -604,6 +609,21 @@ static float mirM; /* mirrored: where things go is flipped about a vertical line
 static void xform(float *x, float *y) {
   *x = (*x - curSox) * curSx + curSox + curOx;
   *y = (*y - curSoy) * curSy + curSoy + curOy;
+}
+/* Perspective is applied in clip space. UVs, text and corner masks stay in
+   poster coordinates and receive the same perspective-correct interpolation. */
+void gfx_tilt(float cx, float cy, float dx, float dy) {
+  if (fabsf(dx)+fabsf(dy)<.001f) return;
+  gfx_flush();
+  xform(&cx,&cy);
+  if (mirN) cx=2*mirM-cx;
+  tilt[0]=cx; tilt[1]=cy; tilt[2]=dx; tilt[3]=dy;
+}
+void gfx_tilt_end(void) {
+  if (tilt[2] || tilt[3]) {
+    gfx_flush();
+    memset(tilt,0,sizeof tilt);
+  }
 }
 void gfx_mirror_push(float cx) {
   float y = 0;

@@ -43,6 +43,51 @@ void swipe_down(Swipe *s, float x, float y, unsigned ms) {
   s->y0 = s->ly = y;
   s->t0 = s->lt = ms;
 }
+void swipe_begin(Swipe *s, float x, float y, unsigned ms, SwipeMode mode) {
+  swipe_down(s, x, y, ms);
+  s->mode = mode;
+}
+
+/* Keep only the newest finger position, never a queue of inertial steps.
+   A long slide may reverse before lift. Slow frames don't lose the residual. */
+static void gentle_step(Swipe *s, unsigned ms) {
+  if (!s->down || s->dead || s->qn || !s->axis ||
+      s->steps >= (s->axis == 1 ? 4 : 3)) return;
+  if (s->steps && (ms - s->mt < 140 || ms - s->lt > 88)) return;
+  float d = s->axis == 1 ? s->lx - s->x0 : s->ly - s->y0;
+  int dir = d < 0 ? -1 : 1;
+  float span = !s->steps ? .155f : (s->axis == 1 ? .235f : .275f);
+  if (s->steps && dir != s->qdir) span = .185f;
+  if (fabsf(d) < span) return;
+  s->qdir = dir;
+  s->steps++;
+  s->qn = 1;
+  s->mt = ms;
+  /* Discard stale travel on a fast flick. The next step needs fresh motion. */
+  s->x0 = s->lx;
+  s->y0 = s->ly;
+}
+static void precise_move(Swipe *s, float x, float y, unsigned ms) {
+  if (!isfinite(x) || !isfinite(y)) return;
+  float tx = x - s->x0, ty = y - s->y0;
+  s->lx = x;
+  s->ly = y;
+  s->lt = ms;
+  if (!s->axis) {
+    float ax = fabsf(tx), ay = fabsf(ty);
+    float major = fmaxf(ax, ay), minor = fminf(ax, ay);
+    float threshold = s->mode == SW_SINGLE ? .115f : .155f;
+    if (major < threshold || (major < .23f && minor > .80f * major)) return;
+    s->axis = ax >= ay ? 1 : 2;
+  }
+  if (s->mode == SW_GENTLE) gentle_step(s, ms);
+  else if (!s->steps) {
+    s->qdir = (s->axis == 1 ? tx : ty) < 0 ? -1 : 1;
+    s->qn = s->steps = 1;
+    s->x0 = x;
+    s->y0 = y;
+  }
+}
 static float pitch_at(float v) {
   float p = PITCH;
   if (v > V_SLOW)
@@ -52,6 +97,10 @@ static float pitch_at(float v) {
 void swipe_move(Swipe *s, float x, float y, unsigned ms) {
   if (!s->down || s->dead)
     return;
+  if (s->mode != SW_CLASSIC) {
+    precise_move(s, x, y, ms);
+    return;
+  }
   float dx = x - s->lx, dy = y - s->ly;
   s->lx = x;
   s->ly = y;
@@ -92,6 +141,14 @@ void swipe_move(Swipe *s, float x, float y, unsigned ms) {
 void swipe_up(Swipe *s, float x, float y, unsigned ms) {
   if (!s->down)
     return;
+  if (s->mode != SW_CLASSIC) {
+    /* A short stroke may arrive entirely in a single frame. Give it its
+       first step, but never generate a repeat from a lift. */
+    if (!s->steps)
+      swipe_move(s, x, y, ms);
+    s->down = 0;
+    return;
+  }
   int dead = s->dead;
   swipe_move(s, x, y, ms);
   s->down = 0;
@@ -116,9 +173,10 @@ void swipe_cancel(Swipe *s) {
 }
 int swipe_take(Swipe *s, unsigned ms, int *dx, int *dy) {
   *dx = *dy = 0;
+  if (s->mode == SW_GENTLE) gentle_step(s, ms);
   if (!s->qn)
     return 0;
-  if (s->hasOut && ms - s->lastOut < SW_GAP_MS)
+  if (s->mode == SW_CLASSIC && s->hasOut && ms - s->lastOut < SW_GAP_MS)
     return 0;
   s->qn--;
   s->lastOut = ms;

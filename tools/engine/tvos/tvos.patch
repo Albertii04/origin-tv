@@ -1,0 +1,20 @@
+--- a/src/torrent/libtorrent_backend.cpp
++++ b/src/torrent/libtorrent_backend.cpp
+@@ -105,13 +105,12 @@
+     lt::settings_pack settings;
+     const auto profile = torrent_profile_settings(config.torrent_profile);
+     settings.set_str(lt::settings_pack::user_agent, "Nuvio Engine/0.1.5");
+-#ifdef __APPLE__
+-    settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0"); // the desktop preview: no open port (macOS asks for network access for each new build); peers are reached outward
+-#else
++    // tvOS: outbound peer connections, ephemeral UDP for DHT and tracker replies.
+     settings.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:0,[::]:0");
+-#endif
++    settings.set_bool(lt::settings_pack::enable_incoming_tcp, false);
++    settings.set_bool(lt::settings_pack::enable_incoming_utp, false);
+     settings.set_bool(lt::settings_pack::enable_dht, true);
+-    settings.set_bool(lt::settings_pack::enable_lsd, true);
++    settings.set_bool(lt::settings_pack::enable_lsd, false);
+     // Stremio Origin: no UPnP/NAT-PMP port mapping (router churn on home routers seen on the TV)
+     settings.set_bool(lt::settings_pack::enable_upnp, false);
+     settings.set_bool(lt::settings_pack::enable_natpmp, false);

@@ -1,3 +1,4 @@
+#include "platform/tvos/remote.h"
 /* The title page: cover art, logo, meta, the facts, the synopsis and the faces, the buttons, seasons and episodes.
    Buttons + seasons + episodes are one block that slides up over the synopsis as you go down. */
 #ifndef SB_WINDOWED
@@ -1886,7 +1887,7 @@ static void tick(float dt) {
       if (b->kind == B_PLAY && D.lblA.v > 0)
         lw += (hold_w() - lw) * D.lblA.v;
       float w = f ? BD + lw + 26 : BD;
-      qt_to(&b->x, x, 0.3f);
+      qt_to(&b->x, x, GLIDE_DUR);
       qt_tick(&b->x, dt);
       if (f) {
         fx = x;
@@ -1894,7 +1895,7 @@ static void tick(float dt) {
       }
       x += w + BG;
       if (f && now - b->fAt >= 0.06)
-        tween_to(&b->la, 1, 0.18f, EASE_IN_OUT);
+        tween_to(&b->la, 1, 0.25f, EASE_IN_OUT);
       else if (!f)
         tween_to(&b->la, 0, 0.18f, EASE_IN_OUT); /* the name: after a beat, quicker away */
       tween_to(&b->fb, f ? 1 : 0, 0.2f, EASE_IN_OUT);
@@ -2015,6 +2016,9 @@ static float bx_of(int i, int rtl, float lx) {
 }
 static void draw_btns(float lx, int rtl) {
   float nx = nudge_x(&D.nudge) * (D.zone == 0), ny = nudge_y(&D.nudge) * (D.zone == 0);
+  float ax,ay,press;
+  tv_motion(&ax,&ay,&press);
+  if (D.zone == 0) { nx+=ax*5; ny+=ay*4+press*2; }
   /* the accent pill under the focused button (mirrored for right-to-left) */
   tween_to(&D.pgDim, revpanel_page_k() > 0 && !revpanel_page_btns() ? 1 : 0, 0.2f, EASE_IN_OUT);
   tween_tick(&D.pgDim, app_dt()); /* down in the reviews: the pill stays, dimmed */

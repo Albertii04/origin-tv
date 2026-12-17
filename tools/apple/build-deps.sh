@@ -136,6 +136,7 @@ build_slice() {
     # (UIKit's scene life cycle, which an app linked against the iOS 26 or later SDK must use and SDL 2.32 does not: the
     # same change SDL3 3.4 has, in the files of SDL 2)
     patch -s -p1 -d "$W/sdl" < "$ROOT/tools/apple/sdl-uiscene.patch"
+    if [ "$slice" = tvos ]; then patch -s -p1 -d "$W/sdl" < "$ROOT/tools/apple/sdl-tvos.patch"; fi
     # (the project compiles SDL_shaders_metal.metal, which needs Xcode's separate Metal Toolchain download; the shaders
     # are also kept precompiled in SDL_shaders_metal_ios.h, which the renderer uses, and the app draws with GL ES only)
     grep -v 'SDL_shaders_metal.metal in Sources' "$W/sdl/Xcode/SDL/SDL.xcodeproj/project.pbxproj" > "$W/sdl/pbx" &&

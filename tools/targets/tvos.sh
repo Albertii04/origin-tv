@@ -5,8 +5,8 @@
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH CPPFLAGS LIBRARY_PATH
 TVOS_SLICE="${TVOS_SLICE:-device}"
 case "$TVOS_SLICE" in
-  device) SDKNAME=appletvos; TRIPLE=arm64-apple-tvos15.0; IBSLICE=tvos;;
-  simulator) SDKNAME=appletvsimulator; TRIPLE=arm64-apple-tvos15.0-simulator; IBSLICE=tvsimulator;;
+  device) SDKNAME=appletvos; TRIPLE=arm64-apple-tvos17.0; IBSLICE=tvos;;
+  simulator) SDKNAME=appletvsimulator; TRIPLE=arm64-apple-tvos17.0-simulator; IBSLICE=tvsimulator;;
   *) echo "TVOS_SLICE is device or simulator"; exit 1;;
 esac
 IBS="$IB/$IBSLICE"

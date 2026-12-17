@@ -5,7 +5,7 @@
 #                                here, only so that the app is whole: signing again replaces it.
 #   TVOS_SLICE=simulator         Origin.app for Xcode's Apple TV simulator: xcrun simctl install booted dist/Origin.app
 # Run on a Mac. Needs tools/apple/build-deps.sh tvos (or tvsimulator). The player is libmpv (MPVKit's, in
-# Frameworks/libmpv.dylib, loaded at run time); there is no P2P engine. No icon either: tvOS wants a layered image set
+# Frameworks/libmpv.dylib, loaded at run time); build/libsbengine.dylib is optional. No icon either: tvOS wants a layered image set
 # compiled by Xcode, which a plain script does not make; the app shows as a blank tile. There is no App Store build (the
 # GPL and the store's terms do not go together, and signing needs a paid Apple developer account the project does not have).
 set -euo pipefail
@@ -20,6 +20,10 @@ rm -rf "$P"; mkdir -p "$A/Frameworks" "$OUT"
 # the binary, and the library it loads (libmpv with FFmpeg and the rest linked in); SDL, curl and OpenSSL are inside the binary
 cp "$B/Origin" "$A/Origin"
 strip -x "$A/Origin"
+if [ "$TVOS_SLICE" = device ] && [ -f "$ROOT/build/libsbengine.dylib" ]; then
+  cp "$ROOT/build/libsbengine.dylib" "$A/"
+  codesign --force --sign - --timestamp=none "$A/libsbengine.dylib"
+fi
 cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences

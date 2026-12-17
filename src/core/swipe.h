@@ -9,7 +9,10 @@
 #define SW_GAP_MS 55 /* the least time between two steps handed out */
 #define SW_MAX_QUEUE 6 /* steps waiting at most: a long fast swipe stops at about this many more than it shows */
 
+/* Classic keeps the upstream velocity curve. The other modes are distance based. */
+typedef enum { SW_CLASSIC, SW_SINGLE, SW_GENTLE } SwipeMode;
 typedef struct {
+  SwipeMode mode;
   int down, dead; /* a finger is on it; the gesture was ended by a click (nothing more comes of it until the lift) */
   int axis; /* 0 not decided yet, 1 sideways, 2 up and down */
   float x0, y0, lx, ly; /* where it began, where it was last */
@@ -25,6 +28,7 @@ typedef struct {
 } Swipe;
 
 void swipe_reset(Swipe *s);
+void swipe_begin(Swipe *s, float x, float y, unsigned ms, SwipeMode mode);
 void swipe_down(Swipe *s, float x, float y, unsigned ms);
 void swipe_move(Swipe *s, float x, float y, unsigned ms);
 void swipe_up(Swipe *s, float x, float y, unsigned ms);

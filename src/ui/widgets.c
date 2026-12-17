@@ -1,3 +1,4 @@
+#include "platform/tvos/remote.h"
 #include "core/fillstat.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -761,12 +762,13 @@ void focus_tick(FocusPop *f, float dt) {
 /* ---- the focus lift ---- */
 #define LIFT_N 32
 #define LIFT 0.09f /* how much it grows (clearly: the focused card must stand out at a glance) */
-#define LIFT_DUR 0.24f /* in and out */
+#define LIFT_DUR 0.37f /* in and out */
 #define GLARE_DUR 0.55f /* the glare's one pass */
 typedef struct {
   unsigned long long key;
   Tween k;
   double t0;
+  float leanX, leanY, pressure;
   unsigned seen;
   int on;
 } LiftE;
@@ -809,6 +811,10 @@ void lift_tick(float dt) {
       continue;
     } /* gone from the screen, or settled back */
     tween_tick(&e->k, dt);
+    if (!e->on) {
+      float decay=expf(-dt*17.f);
+      e->leanX*=decay; e->leanY*=decay; e->pressure*=decay;
+    }
   }
 }
 float lift_begin(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r) {
@@ -832,11 +838,21 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
       liftCur = key;
     k = e->k.v;
   }
-  float hk = hold > 0 ? ease_apply(EASE_IN_OUT, hold) : 0,
-        s = (1 + zoom * k) * (1 - 0.04f * hk); /* held: it sinks a little while the line runs */
-  gfx_scale_push(s, s, x + w / 2, y + h / 2);
-  if (k > 0.002f)
-    gfx_shadow(x, y + 14, w, h, r, 34, BLACK_A((int)(160 * k)));
+  if (e && focused) tv_motion(&e->leanX,&e->leanY,&e->pressure);
+  float tx=e ? e->leanX*k : 0, ty=e ? e->leanY*k : 0, press=e ? e->pressure*k : 0;
+  if (tv_reduce_motion()) { tx=ty=press=zoom=0; }
+  float hk=hold>0 ? ease_apply(EASE_IN_OUT,hold) : 0;
+  float pop=(1+zoom*k)*(1-.042f*fmaxf(hk,press));
+  gfx_scale_push(pop,pop,x+w/2,y+h/2);
+  if (k>.002f) {
+    gfx_shadow(x-7*tx,y+14-6*ty-6*press,w,h,r,36,BLACK_A((int)(158*k)));
+    static int reported;
+    if (!reported && (fabsf(tx)+fabsf(ty)>.03f)) {
+      reported=1;
+      fprintf(stderr,"[tv-motion] card tilt rendered\n");
+    }
+    gfx_tilt(x+w/2,y+h/2,tx,ty);
+  }
   return k;
 }
 void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
@@ -846,7 +862,7 @@ void lift_ring(unsigned long long key, float x, float y, float w, float h, float
 }
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);
-  if (e && e->k.v > 0.002f && strcmp(store_get("posterShine", "true"), "false") &&
+  if (!tv_reduce_motion() && e && e->k.v > 0.002f && strcmp(store_get("posterShine", "true"), "false") &&
       strcmp(store_get("reduceMotion", "false"), "true")) {
     float k = e->k.v;
     gfx_rrect_v(x, y, w, h, r, WHITE_A((int)(24 * k)),
@@ -860,9 +876,12 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
                                                 : p),
             pos = -0.2f + 1.0f * q,
             al = 78 * q + 110 * sinf(3.14159f * q); /* bright as it crosses, settling to its faint rest */
-      gfx_glare(x, y, w, h, r, pos, WHITE_A((int)(al * k)));
+      float touch=fminf(1,1.35f*hypotf(e->leanX,e->leanY));
+      pos=lerpf(pos,.51f-.32f*e->leanX-.15f*e->leanY,touch);
+      gfx_glare(x,y,w,h,r,pos,WHITE_A((int)((al*.65f+62*touch)*k)));
     }
   }
+  gfx_tilt_end();
   gfx_scale_pop();
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded

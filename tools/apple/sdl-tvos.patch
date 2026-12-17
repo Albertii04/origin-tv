@@ -1,0 +1,19 @@
+--- a/src/video/uikit/SDL_uikitview.m
++++ b/src/video/uikit/SDL_uikitview.m
+@@ -48,6 +48,16 @@
+     SDL_TouchID directTouchId;
+     SDL_TouchID indirectTouchId;
+ }
++
++#if TARGET_OS_TV
++// Local Origin modification: expose UIKit's native focus movement hints to the rendering view.
++// Retain SDL's existing responder so button presses and the text field keep their normal path.
++extern void OriginTVHint(CGVector direction);
++- (BOOL)canBecomeFocused { return self.window != nil && self.superview != nil; }
++- (void)didHintFocusMovement:(UIFocusMovementHint *)hint {
++    OriginTVHint(hint.movementDirection);
++}
++#endif
+ 
+ - (instancetype)initWithFrame:(CGRect)frame
+ {

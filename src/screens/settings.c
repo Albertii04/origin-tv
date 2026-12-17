@@ -380,7 +380,14 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[15], playS[15];
 static Setting subsS[15];
 static Setting audS[3];
-static Setting lookS[7];
+static Setting lookS[8];
+#if SB_REMOTE_PAD
+static const Opt REMOTE_TOUCH[] = {
+  { "single", "One step per swipe" },
+  { "gentle", "Gentle scroll" },
+  { "classic", "Original speed" }
+};
+#endif
 static Setting tabS[5];
 static Setting langS[2];
 static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
@@ -1396,6 +1403,10 @@ static void build(void) {
   set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
+#if SB_REMOTE_PAD
+  set_s(&lookS[nlook++], "tvRemoteTouchV2", "Touch remote",
+        "Choose how far a swipe moves. Clicks stay the same.", REMOTE_TOUCH, 3, "gentle");
+#endif
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
@@ -2219,11 +2230,31 @@ static void language_text(const char *text) {
   } else if (strlen(text) < sizeof languageDraft - len)
     strcpy(languageDraft + len, text);
 }
+#if SB_REMOTE_PAD
+#include "platform/tvos/remote.h"
+static void on_remote_option(int j) {
+  if (j>=0 && j<3) {
+    store_set("tvRemoteTouchV2", REMOTE_TOUCH[j].v);
+    S.dirty=1;
+  }
+}
+#endif
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
   pointerScroll &= ~SCROLL_CHOICES;
 #endif
   const Setting *o = &cats[S.cat].opts[S.idx];
+#if SB_REMOTE_PAD
+  if (o->opts == REMOTE_TOUCH) {
+    const char *labels[3];
+    int selected = 1;
+    for (int j=0;j<3;j++) {
+      labels[j]=T(o->opts[j].lb);
+      if (!strcmp(cur_val(o),o->opts[j].v)) selected=j;
+    }
+    if (tv_touch_picker(T(o->lb),T(o->ds),labels,selected,T("Cancel"),on_remote_option)) return;
+  }
+#endif
   if (o == &subsS[0])
     subs_provider_opts();
   ordMode = !strcmp(o->k, "autoBestOrder");
