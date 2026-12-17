@@ -856,7 +856,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(t, l, NULL) : -1;
 #if SB_REMOTE_PAD
-  o->voice = o->tier == 0 && !strcmp(curLangs->pri, "spa") ? mp_voice("", t) : 1;
+  o->voice = o->tier == 0 && !strcmp(curLangs->pri, "spa") ? mp_spanish_evidence(t) : 1;
 #endif
   o->rank = qrank;
   o->place = 0;
@@ -1242,6 +1242,22 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
   audio_named(s, langs, l, sizeof l, &r);
   return r < 0 ? 2 : r;
 }
+#if SB_REMOTE_PAD
+// Independent torrents can contain the same release. Only a verified language mismatch
+// transfers between them. A network failure belongs to the individual swarm.
+unsigned long long best_release_key(const Stream *s, const char *vid, const char *language) {
+  const char *file = *s->filename ? s->filename : s->title;
+  size_t len = strcspn(file, "\r\n");
+  if (len < 24 || !*language || !*vid)
+    return 0;
+  char key[768];
+  snprintf(key, sizeof key, "%s|%s|%.0f|%.*s", vid, language, s->size, (int)len, file);
+  unsigned long long h = 1469598103934665603ull;
+  for (const unsigned char *p = (const unsigned char *)key; *p; ++p)
+    h = (h ^ tolower(*p)) * 1099511628211ull;
+  return h;
+}
+#endif
 /* ---- Sources in these languages only (Settings > Playback): a stream is hidden only when its text clearly names an
    audio language and none of the chosen ones. Left in: a stream naming none (the original, whatever it is), one that
    names a chosen language (also with others: "Spanish English"), and any MULTI / dual-audio release, whose tracks the
@@ -2114,6 +2130,16 @@ static void speed_landed(int ok, double mbps) {
 static unsigned long long skipped[24];
 #if SB_REMOTE_PAD
 static double skipUntil[24];
+static struct { unsigned long long key; double until; } badAudio[32];
+static unsigned audioSlot;
+void best_wrong_audio(const Stream *s, const char *vid, const char *language) {
+  unsigned long long key = best_release_key(s, vid, language);
+  if (!key)
+    return;
+  unsigned i = audioSlot++ % 32;
+  badAudio[i].key = key;
+  badAudio[i].until = app_now() + 1800;
+}
 #endif
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
@@ -2208,9 +2234,18 @@ static int first_usable_and_fresh(const Stream *s) {
     return 0;
 #if SB_REMOTE_PAD
   if (F.langs.pri[0] && F.ord.n && F.ord.c[0] == BEST_C_LANG) {
-    const char *wanted[] = { F.langs.pri, F.langs.fb };
-    if (best_audio_hidden(s, wanted, F.langs.fb[0] ? 2 : 1))
-      return 0;
+    if (is_p2p(s) && best_lang_known(F.langs.pri)) {
+      if (best_lang_tier(s, &F.langs) > 1)
+        return 0; // MULTI by itself is not evidence of the requested language.
+      unsigned long long key = best_release_key(s, F.vid, F.langs.pri);
+      for (unsigned i = 0; key && i < 32; ++i)
+        if (key == badAudio[i].key && app_now() < badAudio[i].until)
+          return 0;
+    } else {
+      const char *wanted[] = { F.langs.pri, F.langs.fb };
+      if (best_audio_hidden(s, wanted, F.langs.fb[0] ? 2 : 1))
+        return 0;
+    }
   }
 #endif
   if (F.ord.stype == 1 && is_p2p(s))

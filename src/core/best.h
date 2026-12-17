@@ -211,6 +211,10 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
+#if SB_REMOTE_PAD
+void best_wrong_audio(const Stream *s, const char *vid, const char *language);
+unsigned long long best_release_key(const Stream *s, const char *vid, const char *language);
+#endif
 void best_skip(
     const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */
 

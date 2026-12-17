@@ -829,6 +829,16 @@ static void set_status(const char *t) {
    list: when it fails before its picture ever ran, the next best is tried by itself, a few times at most */
 #define AUTO_TRIES 5
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
+#if SB_REMOTE_PAD
+static double checkUntil;
+static int automatic_movie(void) {
+  return autoPick && !P.isTrailer && strcmp(P.type, "tv") && strcmp(P.type, "other");
+}
+static int checking_source(void) {
+  return automatic_movie() && !P.pictured && !P.closing && (!P.failed || P.autoNextAt);
+}
+static const char noMatch[] = "No se ha podido confirmar una fuente con el audio elegido. Pulsa Atrás para volver.";
+#endif
 static void fail(const char *t) {
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid);
   P.failed = 1;
@@ -838,6 +848,19 @@ static void fail(const char *t) {
   if (P.canNext)
     best_skip(P.st.url); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+#if SB_REMOTE_PAD
+  if (automatic_movie() && !P.pictured) {
+    autoGo = autoGo && mp_retry_allowed(autoTries, checkUntil - now_());
+    P.canNext = 0;
+    if (!autoGo && !strncmp(P.st.url, "p2p://", 6)) {
+      p2p_player_closed();
+      P.isP2p = 0;
+    }
+    P.autoNextAt = autoGo ? now_() + .08 : 0;
+    set_status(autoGo ? "Comprobando vídeo y audio…" : noMatch);
+    return;
+  }
+#endif
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)
     fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
@@ -1154,6 +1177,7 @@ static void pl_load_resume(const char *u) {
   int fromLib = 0;
   double sec = P.didResume ? 0 : resume_sec(&fromLib);
 #if SB_REMOTE_PAD
+  mp_probe_begin(automatic_movie() && P.isP2p && !P.pictured);
   if (!P.isTrailer && !strcmp(store_get("mpApplePlayer", "true"), "true") &&
       mp_av_load(u, P.name, sec > 0 ? sec : 0)) {
     if (sec > 0) {
@@ -6709,10 +6733,12 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(logo, sizeof logo, "%s", P.logo);
   char v[80];
   snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
+  double nameAt = again && !strcmp(v, P.vid) ? P.nameAt : 0;
   int keepRate = form_touch() && again && !strcmp(v, P.vid) ? P.rateI : 0; /* the same title keeps its speed */
   sync_stop(0);
   memset(&P, 0, sizeof P);
   P.rateI = keepRate;
+  P.nameAt = nameAt;
   ph_rate_sync(); /* (the player's side agrees: load() reapplies what it holds) */
   sub_reset();
   P.open = 1;
@@ -6928,6 +6954,9 @@ static void next_auto(void) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+#if SB_REMOTE_PAD
+  checkUntil = now_() + MP_CHECK_SECONDS;
+#endif
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -7051,6 +7080,9 @@ static void try_next(void) {
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
+#if SB_REMOTE_PAD
+  checkUntil = now_() + MP_CHECK_SECONDS;
+#endif
   autoTries = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
@@ -7109,6 +7141,9 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+#if SB_REMOTE_PAD
+  checkUntil = now_() + MP_CHECK_SECONDS;
+#endif
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -7202,6 +7237,9 @@ static void episode_step(int dir) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+#if SB_REMOTE_PAD
+  checkUntil = now_() + MP_CHECK_SECONDS;
+#endif
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -7937,6 +7975,21 @@ void player_tick(float dt) {
   if (P.closing)
     return;
 #if SB_REMOTE_PAD
+  if (checking_source() && now_() >= checkUntil && !(P.started && video_live())) {
+    if (bestTok) {
+      best_choose_cancel(bestTok);
+      bestTok = 0;
+      ++bestSess;
+    }
+    if (P.resolving) {
+      ++p2pTok;
+      if (!strncmp(P.st.url, "p2p://", 6))
+        p2p_cancel();
+      P.resolving = 0;
+    }
+    fail(noMatch);
+    return;
+  }
   // Once the first frame arrives, normal buffering and seeks are not failures.
   if (!P.failed && P.sourceAt && P.st.url[0] && strcmp(P.type, "other") && strcmp(P.type, "tv") &&
       mp_start_expired(autoPick, P.resolving, P.started, P.pictured, now_() - P.sourceAt) &&
@@ -7958,27 +8011,34 @@ void player_tick(float dt) {
     return;
   } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
+#if SB_REMOTE_PAD
+  // Check demuxed tracks as soon as the container opens, even before decoding frame one.
+  if (P.started && checking_source() && !P.failed && P.isP2p && mp_probe_ready() &&
+      !strcmp(store_get("autoBestRank", "picture"), "lang")) {
+    VidTrack tracks[AUDIO_MAX];
+    const char *want[4];
+    int n = video_audio_tracks(tracks, AUDIO_MAX), nw = want_order(want);
+    int mismatch = n > 0 && n < AUDIO_MAX && nw > 0;
+    for (int i = 0; mismatch && i < n; ++i) {
+      const char *lang = tracks[i].lang;
+      if (!lang[0] || !strcmp(lang, "und") || !subs_lang_name(lang))
+        mismatch = 0;
+      for (int j = 0; j < nw; ++j)
+        if (lang_match(lang, want[j]))
+          mismatch = 0;
+    }
+    if (mismatch) {
+      best_wrong_audio(&P.st, P.vid, P.langPri);
+      fail("No hay una pista de audio en el idioma seleccionado");
+      return;
+    }
+  }
+#endif
   if (P.started && !P.failed && !P.pictured && video_live()) {
 #if SB_REMOTE_PAD
-    // Reject a mislabeled file only when every audio track explicitly says otherwise.
-    if (autoPick && P.isP2p && !P.isTrailer && !strcmp(store_get("autoBestRank", "picture"), "lang")) {
-      VidTrack tracks[AUDIO_MAX];
-      const char *want[4];
-      int n = video_audio_tracks(tracks, AUDIO_MAX), nw = want_order(want);
-      int mismatch = n > 0 && n < AUDIO_MAX && nw > 0;
-      for (int i = 0; mismatch && i < n; ++i) {
-        const char *lang = tracks[i].lang;
-        if (!lang[0] || !strcmp(lang, "und") || !subs_lang_name(lang))
-          mismatch = 0;
-        for (int j = 0; j < nw; ++j)
-          if (lang_match(lang, want[j]))
-            mismatch = 0;
-      }
-      if (mismatch) {
-        fail("No hay una pista de audio en el idioma seleccionado");
-        return;
-      }
-    }
+    if (checking_source() && P.isP2p)
+      auto_audio();
+    mp_probe_finish();
 #endif
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
@@ -8582,7 +8642,11 @@ static void draw_art(void) {
       nl = tm_wrap(&nmW, P.name, SB_W * 0.8f, 3, 78, 800, -1.5f);
       lh = nl * 78 * 1.05f;
     }
-    int tag = P.isTrailer || !strcmp(P.type, "other"), ln = !ss && !P.failed;
+    int verifying = 0;
+#if SB_REMOTE_PAD
+    verifying = checking_source();
+#endif
+    int tag = P.isTrailer || !strcmp(P.type, "other"), ln = !ss && (!P.failed || verifying);
     float L24 = text_line_height(24), L25 = text_line_height(25);
     PS.n = 0;
     float psH = form_touch() && !ss ? ps_height() : 0;
@@ -8639,7 +8703,8 @@ static void draw_art(void) {
     }
     if (!ss) {
       y += 20;
-      xline_draw(&stX[0], loading_line(status), SB_W / 2, y, 25, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168),
+      xline_draw(&stX[0], verifying ? "Comprobando vídeo y audio…" : loading_line(status),
+                 SB_W / 2, y, 25, P.failed && !verifying ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168),
                  SB_W - 200, ALIGN_CENTER);
       if (psH)
         ps_layout(y + fmaxf(34, L25) + 24 * tdp());

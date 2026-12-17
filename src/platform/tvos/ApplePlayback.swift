@@ -12,6 +12,26 @@ import AVKit
     var manualSeek = false
     var outcome: Int32 = 0
     var rendered = false
+    weak var owner: UIViewController?
+    var preview: AVPlayerLayer?
+    var presented = false
+
+    // Keep the title artwork in place until AVFoundation has actually decoded video.
+    func prepare(in presenter: UIViewController) {
+        owner = presenter
+        let layer = AVPlayerLayer(player: player)
+        layer.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+        layer.opacity = 0
+        presenter.view.layer.addSublayer(layer)
+        preview = layer
+    }
+
+    private func clearPreview() {
+        preview?.player = nil
+        preview?.removeFromSuperlayer()
+        preview = nil
+    }
+
     var initialPause = false
     var observedEnd: NSObjectProtocol?
 
@@ -26,7 +46,6 @@ import AVKit
         name.value = title as NSString
         name.extendedLanguageTag = "und"
         item.externalMetadata = [name]
-        controller.player = player
         controller.delegate = self
         controller.modalPresentationStyle = .fullScreen
         controller.showsPlaybackControls = true
@@ -56,6 +75,7 @@ import AVKit
 
     func stop() {
         if let observedEnd { NotificationCenter.default.removeObserver(observedEnd) }
+        clearPreview()
         controller.delegate = nil
         player.pause()
         controller.player = nil
@@ -83,6 +103,15 @@ import AVKit
             let from = start
             start = 0
             seek(from)
+        }
+        if !presented {
+            guard !manualSeek, preview?.isReadyForDisplay == true else { return 0 }
+            guard let owner, owner.presentedViewController == nil else { return 1 }
+            clearPreview()
+            controller.player = player
+            presented = true
+            owner.present(controller, animated: false)
+            if !initialPause { player.play() }
         }
         let seconds = player.currentTime().seconds
         let duration = item.duration.seconds
@@ -118,8 +147,7 @@ func avOpen(_ parent: UnsafeRawPointer?, _ link: UnsafePointer<CChar>, _ name: U
             preferredLanguages: tags, preferredMediaCharacteristics: nil), forMediaCharacteristic: .audible)
     }
     AppleSession.current = session
-    presenter.present(session.controller, animated: false)
-    if !session.initialPause { session.player.play() }
+    session.prepare(in: presenter)
     return 1
 }
 

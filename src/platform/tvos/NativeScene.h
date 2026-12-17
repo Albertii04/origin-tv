@@ -67,6 +67,9 @@ void mp_setting_row(int id, const char *title, const char *detail, const char *v
 void mp_settings_end(void);
 void tv_preferences_input(int token);
 
+void mp_probe_begin(int enabled);
+int mp_probe_ready(void);
+void mp_probe_finish(void);
 int mp_av_load(const char *url, const char *title, double at);
 int mp_av_event(void);
 

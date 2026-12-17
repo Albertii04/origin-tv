@@ -17,13 +17,36 @@ static inline int mp_voice(const char *language, const char *description) {
   return 1;
 }
 
+// A flag can describe subtitles. Prefer a named audio release to an unqualified flag.
+static inline int mp_spanish_evidence(const char *text) {
+  if (strcasestr(text, "castellano") || strcasestr(text, "es-ES") || strcasestr(text, "españa"))
+    return 4;
+  if (mp_voice("", text) == 0)
+    return 0;
+  if (strcasestr(text, "spanish") || strcasestr(text, "español") || strcasestr(text, "espanol"))
+    return 3;
+  const char *f = text;
+  int flags = 0;
+  while ((f = strstr(f, "\xf0\x9f\x87")) != NULL) {
+    ++flags;
+    f += 3;
+  }
+  return flags > 8 ? 1 : 2;
+}
+
+#define MP_CHECK_SECONDS 30
+#define MP_CHECK_RETRIES 2
+static inline int mp_retry_allowed(int retries, double left) {
+  return retries < MP_CHECK_RETRIES && left >= 4;
+}
+
 // A tracker list is not a new source. Keep file indices distinct for packs.
 static inline size_t mp_identity_length(const char *url) {
   return !strncmp(url, "p2p://", 6) ? strcspn(url, "?") : strlen(url);
 }
 
 static inline int mp_start_expired(int automatic, int resolving, int started, int pictured, double seconds) {
-  return automatic && !pictured && (resolving ? seconds >= 14 : started && seconds >= 24);
+  return automatic && !pictured && (resolving ? seconds >= 10 : started && seconds >= 18);
 }
 
 static inline int mp_directory(const char *name) {

@@ -470,7 +470,12 @@ static void apply_memory_settings(void) {
     int v[3];
   } S[] = {
     /* column 0 is the weakest device (a 1 GB Firestick): leave it alone unless it is measured there */
+#if SB_REMOTE_PAD
+    // tvOS also needs descriptors for the player, artwork, tracker and addon requests.
+    { "connections_limit", { 48, 64, 80 } },
+#else
     { "connections_limit", { 50, 100, 200 } },
+#endif
     { "connection_speed", { 15, 25, 50 } },
     { "max_peerlist_size", { 400, 1500, 3000 } },
     { "max_paused_peerlist_size", { 50, 200, 500 } },

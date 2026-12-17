@@ -443,6 +443,14 @@ extern void mp_av_command(int command, double value);
 extern int mp_av_poll(double *values);
 static int appleActive, appleEvent;
 static double appleStart;
+static int probeMuted;
+void mp_probe_begin(int enabled) { probeMuted = enabled; }
+int mp_probe_ready(void) { return !appleActive && (S.loaded || S.live); }
+void mp_probe_finish(void) {
+  if (probeMuted && !getenv("SB_MUTE"))
+    set_str("mute", "no");
+  probeMuted = 0;
+}
 static void apple_stop(void) {
   if (appleActive)
     mp_av_command(0, 0);
@@ -500,6 +508,10 @@ static void start_load(const char *u, double at) {
     if (!pthread_create(&th, NULL, ask_device, NULL))
       pthread_detach(th);
   } /* (a changed device: the next video, or this one in video_pump) */
+#if TARGET_OS_TV
+  if (probeMuted)
+    set_str("mute", "yes");
+#endif
   set_str("pause", pauseWanted ? "yes" : "no");
   V.on = 0;
   V.cur = V.to = 100;
@@ -562,6 +574,9 @@ void video_unload(void) {
     const char *a[] = { "stop", NULL };
     cmd(R_OTHER, a);
   }
+#if TARGET_OS_TV
+  mp_probe_finish();
+#endif
 }
 void video_play(void) {
   pauseWanted = 0;
