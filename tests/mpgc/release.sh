@@ -22,6 +22,10 @@ nm -gU "$app/libsbengine.dylib" | grep _sbe_get
 strings "$bin" | grep -Fx MPFocusButton
 strings "$bin" | grep -Fx MPStage
 strings "$bin" | grep -Fx MPOptionController
+otool -L "$bin" | grep SwiftUI.framework
+for symbol in MPMediaBlock MPPreferencesController MPTimelineController videotoolbox-copy; do
+  strings "$bin" | grep -Fx "$symbol"
+done
 if strings "$bin" | grep -E 'MP_QA|QA42|https://test\.invalid/' >/dev/null; then
   echo 'Unexpected device test harness in release' >&2
   exit 1

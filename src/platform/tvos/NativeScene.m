@@ -118,7 +118,11 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
   return CAGradientLayer.class;
 }
 @end
+@interface MPMediaBlock : UIView
+- (void)display:(NSInteger)kind parts:(NSArray *)parts artwork:(UIImage *)image value:(double)value;
+@end
 @interface MPFocusButton : UIButton
+@property (nonatomic, strong) MPMediaBlock *source;
 @property (nonatomic, assign) Hit binding;
 @property (nonatomic, assign) BOOL selectedByModel;
 @property (nonatomic, assign) int playerKind;
@@ -194,7 +198,22 @@ static CGRect clip(void) {
 }
 // Group the artwork, title, gradient and focus highlights so UIKit moves
 // them together. The separate video plane stays still when a trailer starts.
-static BOOL groupingPoster;
+static BOOL groupingPoster, inPreview;
+static UIView *previewSlot;
+@interface MPPreferencesController : UIViewController
+- (void)display:(NSString *)title
+         active:(NSInteger)active
+     categories:(NSArray *)categories
+           rows:(NSArray *)rows
+           hint:(NSString *)hint
+        preview:(UIView *)preview
+         height:(CGFloat)height
+          press:(void (^)(int32_t))press;
+@end
+static MPPreferencesController *preferences;
+static NSMutableArray *settingsPage;
+static NSArray *lastPage;
+
 void mp_poster_begin(void) {
   if (!drawing() || UIAccessibilityIsReduceMotionEnabled())
     return;
@@ -241,7 +260,7 @@ static UIView *part(Class cls, CGRect rect, float opacity) {
       [pool addObject:v];
     v.layer.zPosition = nodeCount;
   }
-  UIView *container = groupingPoster ? stage.poster : stage.view;
+  UIView *container = inPreview ? previewSlot : groupingPoster ? stage.poster : stage.view;
   if (v.superview != container)
     [container addSubview:v];
   nodeCount++;
@@ -626,6 +645,9 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
   b.alpha = opacity;
   b.userInteractionEnabled = interactive;
   BOOL selected = b.selectedByModel;
+  b.layer.cornerRadius = b.bounds.size.height / 2;
+  b.layer.cornerCurve = kCACornerCurveContinuous;
+  b.clipsToBounds = YES;
   NSString *title = b.accessibilityLabel ?: @"";
   BOOL showText = !*symbol || b.playerKind == 21 || (selected && b.bounds.size.width > 110);
   NSString *key = [NSString stringWithFormat:@"%s/%d/%d/%d/%@", symbol, marked, selected, showText, title];
@@ -670,10 +692,165 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
 }
 
 #include "NativeOptions.inc"
+int mp_detail_block(int kind, float x, float y, float width, float height, const char *const *fields, int count,
+                    unsigned texture, double value) {
+  if (!drawing())
+    return 0;
+  MPMediaBlock *v = (MPMediaBlock *)part(MPMediaBlock.class, frame(x, y, width, height), gfx_opacity_now());
+  if (!v)
+    return 1;
+  NSMutableArray *parts = [NSMutableArray array];
+  for (int i = 0; i < count; i++)
+    [parts addObject:mpString(fields[i])];
+  MPBitmap *bitmap = texture ? textures[@(texture)] : nil;
+  [v display:kind parts:parts artwork:bitmap ? photo(bitmap) : nil value:value];
+  return 1;
+}
+
+int mp_settings(const char *title, int active, const char *hint, float height) {
+  if (!drawing() || app_overlay || saver_covers() || player_open() || topNav.active || systemTyping)
+    return 0;
+  settingsPage =
+      [@[ mpString(title), @(active), [NSMutableArray array], [NSMutableArray array], mpString(hint), @(height) ]
+          mutableCopy];
+  if (height > 0) {
+    if (!previewSlot)
+      previewSlot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 980, height)];
+    inPreview = YES;
+  }
+  return 1;
+}
+void mp_setting_row(int i, const char *label, const char *detail, const char *value, const char *symbol, int style) {
+  [settingsPage[i < 1000 ? 2 : 3]
+      addObject:@[ @(i), mpString(label), mpString(detail), mpString(value), mpString(symbol), @(style) ]];
+}
+void mp_settings_end(void) { inPreview = NO; }
+
+static void commitPreferences(MPStage *owner) {
+  if (!settingsPage) {
+    if (preferences) {
+      [preferences willMoveToParentViewController:nil];
+      [preferences.view removeFromSuperview];
+      [preferences removeFromParentViewController];
+      preferences = nil;
+      lastPage = nil;
+      previewSlot = nil;
+    }
+    return;
+  }
+  if ([settingsPage isEqual:lastPage])
+    return;
+  lastPage = settingsPage;
+  if (!preferences) {
+    preferences = [MPPreferencesController new];
+    [owner addChildViewController:preferences];
+    preferences.view.frame = CGRectMake(0, 125, 1920, 955);
+    preferences.view.backgroundColor = UIColor.clearColor;
+    preferences.view.layer.zPosition = 15000;
+    [owner.view addSubview:preferences.view];
+    [preferences didMoveToParentViewController:owner];
+  }
+  CGFloat height = [settingsPage[5] doubleValue];
+  [preferences display:settingsPage[0]
+                active:[settingsPage[1] integerValue]
+            categories:settingsPage[2]
+                  rows:settingsPage[3]
+                  hint:settingsPage[4]
+               preview:height > 0 ? previewSlot : nil
+                height:height
+                 press:^(int32_t i) {
+                   const int keys[] = {K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK};
+                   if (preferences && SCR == SCR_SET && !app_overlay && i >= 0 && i < 6)
+                     step(keys[i]);
+                 }];
+}
+
+@interface MPTimelineController : UIViewController
+- (void)display:(NSString *)elapsed
+      remaining:(NSString *)remaining
+         offset:(NSString *)offset
+       fraction:(double)fraction
+       buffered:(double)buffered
+       segments:(NSArray *)segments
+    highlighted:(BOOL)focused;
+@end
+static MPTimelineController *timeline;
+static BOOL timelineUsed;
+int mp_timeline(float center, double duration, double position, double buffered, int focus, const char *elapsed,
+                const char *remaining, const char *offset, const double *marks) {
+  if (!drawing())
+    return 0;
+  if (stage.presentedViewController)
+    return 1;
+  if (!timeline) {
+    timeline = [MPTimelineController new];
+    [stage addChildViewController:timeline];
+    timeline.view.backgroundColor = UIColor.clearColor;
+    [stage.view addSubview:timeline.view];
+    [timeline didMoveToParentViewController:stage];
+  }
+  CGRect box = frame(60, center - 40, 1800, 80);
+  timelineUsed = YES;
+  timeline.view.layer.zPosition = 9000;
+  timeline.view.frame = box;
+  timeline.view.alpha = gfx_opacity_now();
+  timeline.view.hidden = NO;
+  NSMutableArray *segments = [NSMutableArray array];
+  if (duration > 0) {
+    for (int i = 0; i < 6; i += 2) {
+      if (marks[i] >= 0 && marks[i] < duration && marks[i + 1] > marks[i]) {
+        [segments addObject:@(marks[i] / duration)];
+        [segments addObject:@(MIN(1, marks[i + 1] / duration))];
+      }
+    }
+  }
+  [timeline display:mpString(elapsed)
+          remaining:mpString(remaining)
+             offset:mpString(offset)
+           fraction:duration > 0 ? fmin(1, fmax(0, position / duration)) : 0
+           buffered:duration > 0 ? fmin(1, fmax(0, buffered / duration)) : 0
+           segments:segments
+        highlighted:focus];
+  return 1;
+}
+static void finishTimeline(void) {
+  if (timeline && !timelineUsed) {
+    timeline.view.hidden = YES;
+    if (!player_open() || !stage) {
+      [timeline willMoveToParentViewController:nil];
+      [timeline.view removeFromSuperview];
+      [timeline removeFromParentViewController];
+      timeline = nil;
+    }
+  }
+}
+
+@interface MPScrubPan : UIPanGestureRecognizer <UIGestureRecognizerDelegate>
+@end
+@implementation MPScrubPan
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+  CGPoint v = [self velocityInView:self.view];
+  return mp_scrub_ready() && !stage.presentedViewController && fabs(v.x) > fabs(v.y) * 1.5;
+}
+@end
 
 @implementation MPStage
+- (void)scrub:(MPScrubPan *)pan {
+  if (pan.state == UIGestureRecognizerStateBegan)
+    mp_scrub(0, 0);
+  else if (pan.state == UIGestureRecognizerStateChanged)
+    mp_scrub(1, [pan translationInView:self.view].x);
+  else if (pan.state == UIGestureRecognizerStateEnded)
+    mp_scrub(2, [pan translationInView:self.view].x);
+  else
+    mp_scrub(3, 0);
+}
 - (void)viewDidLoad {
   [super viewDidLoad];
+  MPScrubPan *pan = [[MPScrubPan alloc] initWithTarget:self action:@selector(scrub:)];
+  pan.allowedTouchTypes = @[ @(UITouchTypeIndirect) ];
+  pan.delegate = pan;
+  [self.view addGestureRecognizer:pan];
   _controls = [NSMutableArray array];
   _pool = [NSMutableArray array];
   self.view.backgroundColor = UIColor.clearColor;
@@ -685,6 +862,8 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
                                            object:nil];
 }
 - (NSArray *)preferredFocusEnvironments {
+  if (preferences)
+    return @[ preferences ];
   return _preferred ? @[ _preferred ] : [super preferredFocusEnvironments];
 }
 - (void)boundary:(NSNotification *)note {
@@ -832,6 +1011,8 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
     mask.path = path.CGPath;
   } else
     self.view.layer.mask = nil;
+  BOOL creatingSettings = settingsPage && !preferences;
+  commitPreferences(self);
   MPFocusButton *old = _preferred;
   _preferred = nil;
   for (MPFocusButton *b in _controls)
@@ -848,7 +1029,7 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
       if (t->styled)
         styleAction(btn, t->symbol, NO, t->hold, t->opacity, !t->disabled);
     }
-  } else if (!saver_covers()) {
+  } else if (!preferences && !saver_covers()) {
     for (int i = optionFrame ? 0 : modalStart; i < hit_count(); i++) {
       const Hit *hit = mp_hit(i);
       if (!hit || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
@@ -884,7 +1065,7 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
         _preferred = b;
         break;
       }
-  if (!_preferred || !_preferred.userInteractionEnabled)
+  if (!preferences && (!_preferred || !_preferred.userInteractionEnabled))
     [self button:CGRectMake(740, 480, 440, 120)
              hit:(Hit){0}
             kind:-1
@@ -952,6 +1133,11 @@ static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float
       art.image = nil;
     }
   }
+  if (preferences) {
+    if (creatingSettings)
+      [self setNeedsFocusUpdate];
+    return;
+  }
   if (!systemTyping && !self.presentedViewController && _preferred &&
       (old != _preferred || (_preferred.selectedByModel && !_preferred.focused) ||
        ![[UIFocusSystem focusSystemForEnvironment:self].focusedItem isKindOfClass:MPFocusButton.class])) {
@@ -974,7 +1160,14 @@ void mp_scene_stop(void) {
     app_key(k, 0, 0);
   }
   optionFrame = nil;
+  settingsPage = nil;
+  commitPreferences(stage);
   commitOptions(stage);
+  timelineUsed = NO;
+  [timeline willMoveToParentViewController:nil];
+  [timeline.view removeFromSuperview];
+  [timeline removeFromParentViewController];
+  timeline = nil;
   canvas.hidden = YES;
   canvas.rootViewController = nil;
   canvas = nil;
@@ -1002,7 +1195,9 @@ void mp_scene_begin(void) {
     remote_pad_reset();
   }
   stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
-  groupingPoster = NO;
+  groupingPoster = inPreview = NO;
+  settingsPage = nil;
+  timelineUsed = NO;
   recording = YES;
   optionFrame = nil;
   nodeCount = modalStart = bindCount = targetCount = 0;
@@ -1015,5 +1210,6 @@ void mp_scene_end(void) {
     return;
   recording = NO;
   [stage commit];
+  finishTimeline();
   [CATransaction commit];
 }

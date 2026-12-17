@@ -1147,6 +1147,19 @@ static void try_resume(void) {
 static void pl_load_resume(const char *u) {
   int fromLib = 0;
   double sec = P.didResume ? 0 : resume_sec(&fromLib);
+#if SB_REMOTE_PAD
+  if (!P.isTrailer && !strcmp(store_get("mpApplePlayer", "true"), "true") &&
+      mp_av_load(u, P.name, sec > 0 ? sec : 0)) {
+    if (sec > 0) {
+      P.didResume = 1;
+      P.loadAt = sec;
+      P.loadAtSeen = P.loadAtNext = P.loadAtTries = 0;
+      if (fromLib)
+        resume_say(sec);
+    }
+    return;
+  }
+#endif
   if (sec <= 0) {
     pl_load(u);
     return;
@@ -3878,6 +3891,40 @@ static void cancel_seek(void) {
   P.skOn = 0;
   P.seekTxtUntil = 0;
 }
+
+#if SB_REMOTE_PAD
+int mp_scrub_ready(void) {
+  return P.open && P.live && !P.closing && P.mode == 1 && P.row == 1 && dur() > 0;
+}
+// The cursor previews a position while touching the clickpad. Seek once on release.
+void mp_scrub(int phase, double translation) {
+  static double start;
+  if (!mp_scrub_ready() || phase == 3) {
+    if (P.barDown)
+      cancel_seek();
+    P.barDown = 0;
+    return;
+  }
+  if (phase == 0) {
+    P.barDown = 1;
+    start = P.seekT >= 0 ? P.seekT : video_time();
+  }
+  if (!P.barDown)
+    return;
+  arm_hide();
+  app_touch();
+  double range = fmin(600, dur());
+  P.seekT = fmax(0, fmin(dur() - .2, start + translation * range / 1600));
+  P.seekCommitAt = now_() + 30;
+  P.skOn = 1;
+  P.seekTxtUntil = 0;
+  snprintf(P.seekTxt, sizeof P.seekTxt, "%+.0f s", P.seekT - start);
+  if (phase == 2) {
+    P.barDown = 0;
+    commit_seek_mode(1);
+  }
+}
+#endif
 
 /* ---- picture size, three states always in this order: Original (the whole picture), Fill (fills the screen: a file
    of another shape is cropped to it; a 16:9 file, which already fills it, gets a light crop) and Zoom (a 16:9 file
@@ -7792,6 +7839,19 @@ void player_tick(float dt) {
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
   if (P.open)
     video_pump();
+#if SB_REMOTE_PAD
+  if (P.open && !P.closing) {
+    int event = mp_av_event();
+    if (event == 5) {
+      player_cast(4, 0);
+      return;
+    }
+    if (event == 2 || event == 4) {
+      show_osd(0);
+      open_tray(event);
+    }
+  }
+#endif
   play_hold_tick();
   if (!P.open)
     return;
@@ -9183,6 +9243,9 @@ static void draw_osd(void) {
 #if SB_REMOTE_PAD
     if (P.mode == 1)
       mp_player_target(tx, ty - 22, tw, 50, 2, 0, f, c1);
+    double marks[] = {P.intro.has ? P.intro.s : -1, P.intro.e, P.recap.has ? P.recap.s : -1, P.recap.e,
+                      P.outro.has ? P.outro.s : -1, P.outro.e};
+    if (!mp_timeline(trkC, d, t, video_buffered_end(), f || sk, c1, c2, sk ? P.seekTxt : "", marks)) {
 #endif
     text_draw(c1, og.timeL, barTop, og.tsz, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
     text_draw(c2, og.timeR, barTop, og.tsz, 600, WHITE_A(184), 0, 0, ALIGN_RIGHT);
@@ -9249,6 +9312,9 @@ static void draw_osd(void) {
       gfx_scale_pop();
       gfx_opacity_pop();
     }
+#if SB_REMOTE_PAD
+    }
+#endif
     gfx_offset_pop();
     gfx_opacity_pop();
   }

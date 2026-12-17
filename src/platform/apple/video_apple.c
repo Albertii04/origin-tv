@@ -268,7 +268,13 @@ static void *loader(void *a) {
   opt(h, "keep-open", "yes");
   opt(h, "audio-display", "no");
   opt(h, "vo", "libmpv"); /* frames go to the render context made on the drawing thread (ready) */
-  opt(h, "hwdec", "auto-safe"); /* (VideoToolbox) */
+#if TARGET_OS_TV
+  // Direct VideoToolbox P010 interop with GLES produces a solid blue frame on tvOS.
+  // Keep hardware decoding but let mpv upload the decoded planes itself.
+  opt(h, "hwdec", "videotoolbox-copy");
+#else
+  opt(h, "hwdec", "auto-safe");
+#endif
   opt(h, "gpu-shader-cache-dir", cache);
   opt(h, "tone-mapping", "bt.2390"); /* HDR shown on an SDR screen (the app reports no HDR yet) */
   /* subtitles inside the file only when the app picks one; the app draws its own */
@@ -428,7 +434,42 @@ static int buffer_mib(void) {
 #endif
   return mib;
 }
+#if TARGET_OS_TV
+// ApplePlayback.swift. Only full-screen requests opt in; previews must stay on the shared plane.
+extern void *mp_presenter(void);
+extern int mp_av_open(void *owner, const char *url, const char *title, double at, int paused);
+extern void mp_av_command(int command, double value);
+extern int mp_av_poll(double *values);
+static int appleActive, appleEvent;
+static double appleStart;
+static void apple_stop(void) {
+  if (appleActive)
+    mp_av_command(0, 0);
+  appleActive = 0;
+  appleEvent = 0;
+}
+int mp_av_load(const char *u, const char *title, double at) {
+  if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0))
+    return 0;
+  // Release any preview decoder without touching the new AVPlayer.
+  video_unload();
+  snprintf(url, sizeof url, "%s", u);
+  appleStart = at;
+  appleActive = S.active = S.started = 1;
+  S.st = VID_LOADING;
+  V.cur = V.to = 100;
+  return 1;
+}
+int mp_av_event(void) {
+  int event = appleEvent;
+  appleEvent = 0;
+  return event;
+}
+#endif
 static void start_load(const char *u, double at) {
+#if TARGET_OS_TV
+  apple_stop();
+#endif
   reset_state();
   S.active = 1;
   S.st = VID_LOADING;
@@ -505,6 +546,9 @@ void video_load_timed(const char *base, double durSec) {
   start_load(u, 0);
 }
 void video_unload(void) {
+#if TARGET_OS_TV
+  apple_stop();
+#endif
   pauseWanted = 0;
   pending = 0;
   timed.on = 0;
@@ -519,14 +563,32 @@ void video_unload(void) {
 void video_play(void) {
   pauseWanted = 0;
   S.paused = 0;
+#if TARGET_OS_TV
+  if (appleActive) {
+    mp_av_command(2, 0);
+    return;
+  }
+#endif
   set_str("pause", "no");
 }
 void video_pause(void) {
   pauseWanted = 1;
   S.paused = 1;
+#if TARGET_OS_TV
+  if (appleActive) {
+    mp_av_command(1, 0);
+    return;
+  }
+#endif
   set_str("pause", "yes");
 }
 void video_seek(double sec) {
+#if TARGET_OS_TV
+  if (appleActive) {
+    mp_av_command(3, sec);
+    return;
+  }
+#endif
   if (sec < 0)
     sec = 0;
   seekExact = 0;
@@ -651,6 +713,12 @@ void video_select_text(int idx) {
 }
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
+#if TARGET_OS_TV
+  if (appleActive) {
+    mp_av_command(4, pct / 100.0);
+    return;
+  }
+#endif
   if (pct < 0)
     pct = 0;
   if (pct > 100)
@@ -725,6 +793,10 @@ void video_set_surface(int w, int h) {
    texture shown under everything the app drew this frame. Frames are taken as they come, before the first picture
    counts as shown too: mpv's output waits for each one to be drawn */
 void video_frame_under(void) {
+#if TARGET_OS_TV
+  if (appleActive)
+    return;
+#endif
   if (!RC || !S.active || !R.set)
     return;
   int vx, vy, W, Hh;
@@ -932,6 +1004,45 @@ static void keep_awake(int on) { /* a film playing keeps the display on; a previ
 #endif
 }
 void video_pump(void) {
+#if TARGET_OS_TV
+  if (appleActive) {
+    double v[9] = {0};
+    int event = mp_av_poll(v);
+    if (event == 5) { /* Menu dismissed the system controller. Save position before closing. */
+      appleEvent = event;
+    } else if (event == 6) {
+      S.eof = 1;
+      S.cache = 0;
+      S.t = S.dur > 0 ? S.dur : S.t;
+      apple_stop();
+      keep_awake(0);
+    } else if (event) {
+      char next[sizeof url];
+      snprintf(next, sizeof next, "%s", url);
+      double at = S.live ? S.t : appleStart;
+      pauseWanted = S.live && S.paused;
+      start_load(next, at);
+      if (at > 0) {
+        // A start hint can land on the previous keyframe. Correct it once the file is open.
+        video_seek_now(at, 1);
+      }
+      appleEvent = event;
+    } else {
+      S.live = S.loaded = v[4] != 0;
+      S.paused = v[5] != 0;
+      S.cache = v[6] != 0;
+      S.seeking = v[7] != 0;
+      S.w = (int)v[2];
+      S.h = (int)v[3];
+      S.dur = v[1];
+      S.buf = v[8];
+      if (S.live && !S.seeking)
+        S.reported = S.t = v[0];
+      keep_awake(S.live && !S.paused);
+    }
+    return;
+  }
+#endif
   if (pending && ready()) {
     char u[4200];
     snprintf(u, sizeof u, "%s", pendingUrl);
@@ -1038,6 +1149,12 @@ void video_pump(void) {
 /* playback speed: held controls and the phone's Speed choice */
 int video_set_rate(float rate) {
   rateWanted = rate;
+#if TARGET_OS_TV
+  if (appleActive) {
+    mp_av_command(5, rate);
+    return 1;
+  }
+#endif
   if (!ready())
     return 1; /* start_load applies the requested speed once mpv is ready */
   int r = M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &rateWanted);

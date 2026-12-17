@@ -2,6 +2,9 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#if SB_REMOTE_PAD
+#include "NativeScene.h"
+#endif
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -377,7 +380,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[15], playS[15];
+static Setting playBase[15], playS[16];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[8];
@@ -1124,6 +1127,12 @@ static void play_layout(void) {
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
     snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
+#if SB_REMOTE_PAD
+  set_s(&playS[n], "mpApplePlayer", "Reproductor de Apple",
+        "Usar los controles de Apple en MP4, MOV y HLS compatibles. Desactívalo para usar siempre el avanzado.",
+        OO, 2, "true");
+  playS[n++].raw = 1;
+#endif
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 0)
@@ -3651,7 +3660,67 @@ static void draw_language_search(void) {
   } else
     osk_draw(&languageKeyboard, (SB_W - 832) / 2, y + 142, 832);
 }
+#if SB_REMOTE_PAD
+static int tv_settings(void) {
+  if (S.shown < 0 || S.shown >= ncat || S.cat < 0 || S.cat >= ncat)
+    return 0;
+  const Cat *cat = &cats[S.shown];
+  const Setting *pick = S.zone == 2 ? pick_setting() : NULL;
+  const char *title = pick ? (pick->raw ? pick->lb : T(pick->lb)) : T(cat->lb);
+  int active = pick ? 2000 + S.pick : S.zone == 0 ? S.cat : wnBtn ? 1999 : 1000 + S.idx;
+  float height = pick ? (pick == &lookS[0] ? LOOK_PICK_H : 0) : S.prevH;
+  if (!mp_settings(title, active, pick && ordMode ? ord_hint() : "", height))
+    return 0;
+  for (int i = 0; i < ncat; ++i) {
+    const Cat *c = &cats[i];
+    mp_setting_row(i, T(c->lb), *c->g && (!i || strcmp(c->g, cats[i - 1].g)) ? T(c->g) : "",
+                   "", c->ic, i == S.cat ? 6 : 0);
+  }
+  if (pick) {
+    const char *cur = cur_val(pick);
+    if (pick == &lookS[0])
+      preview_look(0, 0, CLW, S.pick >= 0 ? pick->opts[S.pick].v : cur);
+    for (int j = 0; j < pick->nopts; ++j) {
+      char b[160];
+      const char *label = ordMode ? ord_label(j, b, sizeof b) :
+                          !strcmp(pick->k, "uiLang") ? pick->opts[j].lb : T(pick->opts[j].lb);
+      mp_setting_row(2000 + j, label, "", "", "", choice_selected(pick, j, cur) ? (ordMode ? 4 : 3) : 0);
+    }
+  } else {
+    if (cat->prev) {
+      if (!strcmp(cat->prev, "about")) {
+        preview_about(0, 0, CLW);
+        mp_setting_row(1999, T("What's new"), "", "", "", 5);
+      } else if (!strcmp(cat->prev, "keys"))
+        preview_keys(0, 0, CLW, KEYS_H);
+      else if (!strcmp(cat->prev, "subs"))
+        preview_subs(0, 0, CLW, 210);
+      else
+        preview_look(0, 0, CLW, cur_val(&lookS[0]));
+    }
+    for (int i = 0; i < S.optN && i < cat->n; ++i) {
+      const Setting *o = &cat->opts[i];
+      const RowC *row = row_c(o, i);
+      char speed[50];
+      const char *value = o->action || o->info ? "" : row->vt;
+      int style = o->off ? -1 : is_switch(o) ? (!strcmp(cur_val(o), "true") ? 2 : 1) : o->info ? 0 : 5;
+      if (row->busy) {
+        snprintf(speed, sizeof speed, "%.1f Mbps", best_speed_live());
+        value = speed;
+        style = 0;
+      }
+      mp_setting_row(1000 + i, o->raw ? o->lb : T(o->lb), o->raw ? o->ds : *o->ds ? T(o->ds) : "", value, "", style);
+    }
+  }
+  mp_settings_end();
+  return 1;
+}
+#endif
 static void draw(void) {
+#if SB_REMOTE_PAD
+  if (!languageEditing && tv_settings())
+    return;
+#endif
   if (languageEditing) {
     draw_language_search();
     return;

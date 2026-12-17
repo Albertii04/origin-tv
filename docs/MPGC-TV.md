@@ -23,7 +23,13 @@ En [MPGCSearch.m](../src/platform/tvos/MPGCSearch.m) el teclado, los filtros gen
 
 En Seguir viendo se agrupan la carátula, el degradado y el progreso antes de aplicar el movimiento del foco. La guía mantiene en memoria las imágenes visibles entre fotogramas y las sustituye al cambiar la programación, la selección, el minuto o la imagen disponible. Para comprobar la estabilidad deja el foco sobre una emisión, espera al cambio de destacado y baja hasta los filtros. Comprueba también el regreso al destacado desde la primera fila.
 
-Los directos HLS de la guía se abren en AVPlayerViewController. La opción **Abrir con controles avanzados** cambia al reproductor de Origin. Para películas, episodios, enlaces P2P y subtítulos avanzados se mantienen libmpv y la capa de vídeo de SDL/OpenGL. Los controles de reproducción usan UIKit, SF Symbols y UIProgressView. Los efectos de composición que aún requieren la GPU, el arranque y determinados recursos gráficos conservan código de Origin. Algunos diálogos agrupan varias acciones en un destino de foco y se manejan con la lógica direccional original.
+[Preferences.swift](../src/platform/tvos/Preferences.swift) presenta las categorías, opciones y listas de Ajustes en SwiftUI. Los valores siguen almacenados por Origin. Las previsualizaciones se integran como vistas de UIKit. [Media.swift](../src/platform/tvos/Media.swift) compone los datos de las fichas, la sinopsis, las tarjetas de episodios y las filas de fuentes. La navegación general, las posiciones de estos bloques, algunos diálogos y las transiciones siguen usando código compartido de Origin.
+
+## Reproducción
+
+- En **Ajustes → Reproducción → Reproductor de Apple** puedes elegir si usar AVKit en las películas y episodios con enlaces MP4, M4V, MOV y HLS compatibles. [ApplePlayback.swift](../src/platform/tvos/ApplePlayback.swift) mantiene el reloj de Origin sincronizado con AVPlayer. Las pistas integradas y la barra de tiempo las controla tvOS. El menú **MPGC.TV** abre el selector de fuentes, los subtítulos externos o el reproductor avanzado. El cambio conserva el enlace resuelto y solicita una búsqueda precisa a la posición actual.
+- Si AVKit falla, si pasan 15 segundos sin imagen o si el formato no se reconoce por la extensión, la app utiliza libmpv. El motor P2P sigue resolviendo los enlaces antes de elegir reproductor. La opción de la guía para los directos HLS es independiente.
+- Con el reproductor avanzado, sube desde los botones hasta la barra y desliza horizontalmente para mover el cursor. [Timeline.swift](../src/platform/tvos/Timeline.swift) muestra el tiempo, el búfer y los segmentos. La búsqueda se envía al soltar. Los saltos por pulsaciones siguen usando la duración configurada. La transferencia de fotogramas usa videotoolbox-copy para evitar que la salida de 10 bits se convierta en una imagen azul en OpenGL ES.
 
 ## Pruebas en Apple TV
 

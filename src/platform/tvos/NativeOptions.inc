@@ -183,6 +183,7 @@ void mp_option_text(const char *text, float offset) {
       pos += (across ? w : h) + 14;
       NSString *face = [NSString
           stringWithFormat:@"%@/%d/%d/%d/%ld", cell.accessibilityLabel, active, marked, enabled, (long)model.columns];
+      face = [face stringByAppendingFormat:@"/%ld", (long)model.mode];
       if (item.count > 5)
         face = [face stringByAppendingFormat:@"/%@/%@", item[5], item[6]];
       if (changed || ![face isEqual:cell.faceKey]) {
@@ -224,7 +225,26 @@ void mp_option_text(const char *text, float offset) {
             across ? UIControlContentHorizontalAlignmentCenter : UIControlContentHorizontalAlignmentLeading;
         style.background.strokeColor = swatch ? rgb(swatch) : nil;
         style.background.strokeWidth = swatch ? 5 : 0;
+        BOOL source = sheet && slot == 0;
+        if (source) {
+          style.attributedTitle = nil;
+          style.attributedSubtitle = nil;
+          style.image = nil;
+        }
         cell.configuration = style;
+        if (source) {
+          if (!cell.source) {
+            cell.source = [[MPMediaBlock alloc] initWithFrame:cell.bounds];
+            cell.source.userInteractionEnabled = NO;
+            cell.source.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [cell addSubview:cell.source];
+          }
+          [cell.source display:4
+                         parts:@[ marked ? [@"✓ " stringByAppendingString:name] : name, detail ]
+                       artwork:nil
+                         value:active];
+        }
+        cell.source.hidden = !source;
         cell.titleLabel.numberOfLines = across ? 2 : 1;
         cell.subtitleLabel.numberOfLines = bitmap ? 3 : 6;
         cell.titleLabel.adjustsFontSizeToFitWidth = YES;

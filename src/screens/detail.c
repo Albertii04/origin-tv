@@ -2163,6 +2163,16 @@ static void draw_ep(int i, float x, float y) {
   int fb = !src[0] || img_shaped_failed(src, (int)TW, (int)TH, 18, 1);
   if (ph_hold() && !fb)
     t = 0;
+#if SB_REMOTE_PAD
+  if (t || fb) {
+    GLuint art = t;
+    if (!art && DC.fb[0])
+      art = img_get_shaped(DC.fb, (int)TW, (int)TH, 18, 1);
+    const char *fields[] = {r->title, r->info, r->ov, unrel ? r->tag : "", t ? "" : "fallback"};
+    if (mp_detail_block(w ? 3 : 2, x, y, TW, TH + 210, fields, 5, art, r->res ? D.resPct : 0))
+      return;
+  }
+#endif
   float tf = t ? gfx_tex_fade(t) : 0, shade = 1;
   if (fb && !t)
     ph_surface(x, y, TW, TH, 18);
@@ -2403,22 +2413,39 @@ static void draw(void) {
     y += n * 78 * 1.04f;
   }
   y += 22;
-  meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al);
-  y += text_line_height(27);
-  /* the facts: the awards in gold, the country */
-  if (D.nfacts) {
-    y += 12;
-    float fx = lx, fy = y, flh = text_line_height(24);
-    for (int i = 0; i < 2; i++) {
-      if (!D.facts[i][0])
-        continue;
-      uint32_t c = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(204);
-      float iw = 24 + 8;
-      icon_draw(i == 0 ? "d_award" : "d_country", rtl ? fx - 24 : fx, fy + flh / 2 - 12, 24, i == 0 ? c : WHITE_A(166));
-      float tw = text_draw(D.facts[i], rtl ? fx - iw : fx + iw, fy, 24, i == 0 ? 600 : 500, c, 0, 0, al);
-      fx += (rtl ? -1 : 1) * (iw + tw + 30);
+#if SB_REMOTE_PAD
+  const MetaParts *mp = &DC.mp[drewLogo ? 1 : 0];
+  const char *pieces[] = {mp->name, mp->imdb, mp->year, mp->rt, mp->rest, mp->more[0], mp->more[1], mp->more[2], mp->genres};
+  char meta[720] = "";
+  for (int i = 0; i < 9; i++) {
+    size_t n = strlen(meta);
+    if (*pieces[i])
+      snprintf(meta + n, sizeof meta - n, "%s%s%s", n ? "   ·   " : "", i == 1 ? "IMDb  " : "", pieces[i]);
+  }
+  const char *facts[] = {meta, D.facts[0], D.facts[1]};
+  float header = text_line_height(27) + (D.nfacts ? 12 + text_line_height(24) : 0);
+  if (!rtl && mp_detail_block(0, lx, y, W * .76f, header + 6, facts, 3, 0, 0))
+    y += header;
+  else
+#endif
+  {
+    meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al);
+    y += text_line_height(27);
+    /* the facts: the awards in gold, the country */
+    if (D.nfacts) {
+      y += 12;
+      float fx = lx, fy = y, flh = text_line_height(24);
+      for (int i = 0; i < 2; i++) {
+        if (!D.facts[i][0])
+          continue;
+        uint32_t c = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(204);
+        float iw = 24 + 8;
+        icon_draw(i == 0 ? "d_award" : "d_country", rtl ? fx - 24 : fx, fy + flh / 2 - 12, 24, i == 0 ? c : WHITE_A(166));
+        float tw = text_draw(D.facts[i], rtl ? fx - iw : fx + iw, fy, 24, i == 0 ? 600 : 500, c, 0, 0, al);
+        fx += (rtl ? -1 : 1) * (iw + tw + 30);
+      }
+      y += flh;
     }
-    y += flh;
   }
   /* more: the synopsis, then the people; they wait for the details and fade up together */
   float moreTop = y;
@@ -2430,7 +2457,10 @@ static void draw(void) {
     const char *desc = DC.desc;
     float dh = DC.descH;
     if (*desc) {
-      text_draw_wrapped(desc, lx, yy + 22 + (DESC_LH - text_line_height(28)) / 2, W * 0.68f, 3, 28, 400, WHITE_A(219),
+#if SB_REMOTE_PAD
+      if (rtl || !mp_detail_block(1, lx, yy + 22, W * .68f, dh + 4, &desc, 1, 0, 0))
+#endif
+        text_draw_wrapped(desc, lx, yy + 22 + (DESC_LH - text_line_height(28)) / 2, W * 0.68f, 3, 28, 400, WHITE_A(219),
                         0, al, DESC_LH);
       yy += 22 + dh;
     }
@@ -2628,7 +2658,11 @@ static void draw(void) {
         if (rtl)
           x = SB_W - x - 589;
         unsigned long long lk = lift_key(D.eps, i);
-        lift_begin_z(lk, pass, pass ? hp : 0, x, ey + 12, 589, 331, 18, 0.1f);
+#if SB_REMOTE_PAD
+        lift_begin_z(lk, pass, pass ? hp : 0, x, ey + 12, 589, 331, 18, .032f);
+#else
+        lift_begin_z(lk, pass, pass ? hp : 0, x, ey + 12, 589, 331, 18, .1f);
+#endif
         draw_ep(i, x, ey + 12); /* episodes sit close together: a clearer zoom */
         if (pass && hp > 0)
           hold_trace_draw(x, ey + 12, 589, 331, 18, ease_apply(EASE_IN_OUT, hp));

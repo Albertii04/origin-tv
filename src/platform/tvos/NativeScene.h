@@ -41,3 +41,18 @@ int mp_options(int mode, const char *title, const char *subtitle, int columns, i
 void mp_option(int column, const char *label, const char *detail, int active, int marked, int enabled);
 void mp_option_art(int column, unsigned texture, uint32_t swatch);
 void mp_option_text(const char *text, float offset);
+
+int mp_settings(const char *title, int active, const char *hint, float preview_height);
+void mp_setting_row(int id, const char *title, const char *detail, const char *value, const char *icon, int style);
+void mp_settings_end(void);
+
+int mp_av_load(const char *url, const char *title, double at);
+int mp_av_event(void);
+
+int mp_timeline(float center, double duration, double position, double buffered, int focus, const char *elapsed,
+                const char *remaining, const char *offset, const double *marks);
+int mp_scrub_ready(void);
+void mp_scrub(int phase, double translation);
+
+int mp_detail_block(int kind, float x, float y, float width, float height, const char *const *fields, int count,
+                    unsigned texture, double value);
