@@ -20,6 +20,12 @@ La app se instala con el identificador `tv.mpgc.app`. Origin conserva sus datos.
 - **Copa del Rey** usa la [programación española](https://www.futbolenlatv.es/competicion/copa-del-rey) para identificar eliminatorias y canales. Solo se muestran cruces con dos equipos y hora confirmada. Se ordenan las competiciones por la hora del primer encuentro disponible. En Copa la ventana de reproducción llega hasta tres horas después del inicio para cubrir prórroga y penaltis. Si se anuncia La 1 o Teledeporte se prioriza el canal en abierto.
 - [TDTChannels](https://www.tdtchannels.com/) aporta la lista pública de canales y la guía XMLTV. Al elegir una emisión se comprueban hasta cuatro manifiestos HTTPS del canal y se entrega al reproductor el que anuncia el mayor ancho de banda. El servidor puede imponer restricciones y una respuesta válida no garantiza la reproducción completa. Usa solo fuentes autorizadas. El uso de P2P puede exponer tu dirección IP a otros participantes.
 
+## Actualizaciones y diagnóstico
+
+MPGC.TV para tvOS usa la versión de su propio paquete. No comprueba ni instala publicaciones del proyecto original. La integración de cambios se realiza manualmente en el repositorio. En **Cuenta y sistema → Diagnóstico** se conservan las estadísticas y el control local de registros. El paquete mantiene sus licencias.
+
+Al abrir un encuentro, se consulta la parrilla del canal identificado cuando está disponible. Si solo figura la carta de ajuste, se indica el inicio previsto en hora local. Si la programación anuncia otro encuentro, se avisa antes de reproducir. En P2P, un reloj DVB con entre 15 minutos y 24 horas de retraso descarta esa señal para el partido. El reloj puede faltar y no identifica los equipos. Para descartar manualmente una señal errónea, vuelve a la ficha y elige **Probar otra señal**. Esta selección solo afecta al partido durante la sesión.
+
 ## Arquitectura de la interfaz
 
 [Navigation.swift](../src/platform/tvos/Navigation.swift) presenta la barra principal y la de cada plataforma con botones de SwiftUI. Al subir a la barra, el foco entra por la pestaña activa. Al abrir una ficha se mantiene la sección de procedencia. SwiftUI anima las entradas y salidas de las páginas y conserva la anterior durante la transición, sin permitir que reciba pulsaciones. Con Reducir movimiento se usa un fundido breve.

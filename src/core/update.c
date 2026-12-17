@@ -317,6 +317,9 @@ static void done(const Rel *best, int manual) {
 }
 /* Settings > About "Check for updates automatically" (updAuto; on Windows the setup's box too) */
 static int auto_on(void) {
+#if MPGC_MANAGED_BUILD
+  return 0;
+#endif
   return strcmp(store_get("updAuto", "true"), "false") != 0;
 }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud);
@@ -430,6 +433,9 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   done(has ? &best : NULL, manual);
 }
 void update_check(int manual) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
   read_current();
   if (U.state == UPD_CHECKING || U.state == UPD_INSTALLING)
     return;
@@ -581,6 +587,9 @@ static void open_ipa(void) {
 }
 #endif
 void update_install(void) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
   if (app_now() - U.openAt < 0.9)
     return; /* the OK that opened this page */
   if (!U.has) {
@@ -691,6 +700,9 @@ static void pill_hide(void) {
   tween_to(&U.dot, 0, 0.2f, EASE_IN_OUT);
 }
 void update_open(void) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
   U.goAt = app_now();
   U.openAt = app_now();
   U.pf = 0;

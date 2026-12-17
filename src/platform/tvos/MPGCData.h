@@ -30,3 +30,5 @@ NSArray *MPGCSportsHighlights(NSArray *rows);
 NSArray *MPGCLiveBroadcasts(NSArray *events, NSArray *operators, NSArray *scores, NSDate *now);
 NSArray *MPGCStationGuide(NSData *data, NSString *kind);
 NSArray *MPGCExtraGames(NSArray *listings, NSArray *scores, NSArray *known, NSArray *stations);
+NSString *MPGCListingURL(NSDictionary *game);
+NSDictionary *MPGCListing(NSDictionary *game, NSData *data, NSDate *now);

@@ -940,3 +940,78 @@ NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, N
     add(key, groups[key]);
   return rows;
 }
+
+// Only request the named Spanish feed. A numbered overflow channel is not the main channel.
+static NSString *listingStation(NSDictionary *game) {
+  for (NSString *label in [game[@"station"] componentsSeparatedByString:@" · "]) {
+    NSString *s = label.uppercaseString;
+    if ([s hasPrefix:@"M+ LALIGA"] || [s hasPrefix:@"M+ LIGA DE CAMPEONES"] ||
+        [s hasPrefix:@"M+ VAMOS"] || [s hasPrefix:@"DAZN LALIGA"]) return s;
+  }
+  return nil;
+}
+
+static NSDateFormatter *listingClock(NSString *pattern) {
+  NSDateFormatter *fmt = [NSDateFormatter new];
+  fmt.locale = [NSLocale localeWithLocaleIdentifier:@"es_ES"];
+  fmt.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Madrid"];
+  fmt.dateFormat = pattern;
+  return fmt;
+}
+
+NSString *MPGCListingURL(NSDictionary *game) {
+  NSString *station = listingStation(game);
+  if (!station || !game[@"start"]) return nil;
+  NSString *code = @{@"M+ LALIGA":@"mliga", @"M+ LALIGA 2":@"mlig1", @"M+ LALIGA 3":@"mlig2",
+    @"M+ LALIGA 4":@"mlig3", @"M+ LIGA DE CAMPEONES":@"chapio", @"M+ LIGA DE CAMPEONES 2":@"chap1",
+    @"M+ LIGA DE CAMPEONES 3":@"chap2", @"M+ LIGA DE CAMPEONES 4":@"chap3", @"M+ LIGA DE CAMPEONES 5":@"chap4",
+    @"M+ VAMOS":@"vamosd", @"M+ VAMOS 2":@"vam2sd", @"DAZN LALIGA":@"daznli", @"DAZN LALIGA 2":@"daznl2"}[station];
+  if (!code) return nil;
+  return [NSString stringWithFormat:@"https://www.movistarplus.es/programacion-tv/%@/%@", code,
+          [listingClock(@"yyyy-MM-dd") stringFromDate:game[@"start"]]];
+}
+
+NSDictionary *MPGCListing(NSDictionary *game, NSData *data, NSDate *now) {
+  if (!data.length || data.length > 2000000) return nil;
+  NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  NSString *station = listingStation(game);
+  NSArray *teams = [game[@"name"] componentsSeparatedByString:@" – "];
+  if (!html || !station || teams.count != 2 || !game[@"start"]) return nil;
+  NSString *date = [listingClock(@"EEEE d 'de' MMMM") stringFromDate:game[@"start"]];
+  NSString *heading = [NSString stringWithFormat:@"<title>Programación TV de %@ %@",station,date];
+  if ([html rangeOfString:heading options:NSCaseInsensitiveSearch].location == NSNotFound) return nil;
+  NSRegularExpression *row = [NSRegularExpression regularExpressionWithPattern:
+    @"<li class=\"title\">([^<]+)</li>\\s*</ul>\\s*</li>\\s*<li class=\"time\">\\s*([0-9]{2}:[0-9]{2})" options:0 error:nil];
+  NSDateFormatter *clock = listingClock(@"yyyy-MM-dd HH:mm");
+  NSString *day = [listingClock(@"yyyy-MM-dd") stringFromDate:game[@"start"]];
+  NSString *airing = nil;
+  NSDate *begin = nil;
+  for (NSTextCheckingResult *r in [row matchesInString:html options:0 range:NSMakeRange(0,html.length)]) {
+    NSString *title = clean([html substringWithRange:[r rangeAtIndex:1]]);
+    NSString *hour = [html substringWithRange:[r rangeAtIndex:2]];
+    NSDate *time = [clock dateFromString:[day stringByAppendingFormat:@" %@",hour]];
+    if (!time) continue;
+    if ([time compare:now] != NSOrderedDescending && (!begin || [time compare:begin] == NSOrderedDescending)) {
+      airing = title;
+      begin = time;
+    }
+  }
+  if (!airing || fabs([game[@"start"] timeIntervalSinceDate:now]) > 6 * 3600) return nil;
+  NSDate *start = nil;
+  BOOL matches = NO;
+  for (NSTextCheckingResult *r in [row matchesInString:html options:0 range:NSMakeRange(0,html.length)]) {
+    NSString *title = clean([html substringWithRange:[r rangeAtIndex:1]]);
+    if ([title rangeOfString:@"previa|post |resumen|repetici|magazine" options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound) continue;
+    NSArray *clubs = [[title componentsSeparatedByString:@": "].lastObject componentsSeparatedByString:@" - "];
+    if (clubs.count != 2 || !sameClub(teams[0], clubs[0]) || !sameClub(teams[1], clubs[1])) continue;
+    NSDate *time = [clock dateFromString:[day stringByAppendingFormat:@" %@",[html substringWithRange:[r rangeAtIndex:2]]]];
+    if (!time || fabs([time timeIntervalSinceDate:game[@"start"]]) > 1800) continue;
+    start = time;
+    matches = [start isEqualToDate:begin];
+    break;
+  }
+  BOOL placeholder = [airing caseInsensitiveCompare:station] == NSOrderedSame;
+  return @{@"empty":@(placeholder), @"same":@(matches), @"title":airing, @"from":start ?: NSNull.null,
+           @"conflict":@(!matches && !placeholder && [game[@"start"] compare:now] != NSOrderedDescending &&
+                         [airing containsString:@" - "] && [airing rangeOfString:@"previa" options:NSCaseInsensitiveSearch].location == NSNotFound)};
+}

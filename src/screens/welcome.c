@@ -2896,9 +2896,15 @@ static int is_due(void) {
   return due;
 }
 int welcome_ready(void) {
+#if MPGC_MANAGED_BUILD
+  return 1;
+#endif
   return !is_due() || W.checked || preload();
 }
 void welcome_tick(void) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
 #if SB_PRECISE_POINTER_NAV
   if (!W.open && !env_on("SB_GUIDE") && !env_on("SB_WHATSNEW")) {
     W.checked = 1;
@@ -2931,6 +2937,9 @@ void welcome_tick(void) {
     open_guide(0);
 }
 void welcome_open_now(void) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
   if (form_touch()) {
     W.checked = 1;
     return;
@@ -2963,6 +2972,9 @@ const char *welcome_support_url(void) {
   return W.url;
 }
 void welcome_show_whatsnew(void) {
+#if MPGC_MANAGED_BUILD
+  return;
+#endif
   if ((W.open && !W.closing) || !load())
     return;
   W.checked = 1;

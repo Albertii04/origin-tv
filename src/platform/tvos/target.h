@@ -1,6 +1,6 @@
 /* What the Apple TV package has and how it behaves: the TV screens with the Siri Remote, as on the other TVs, GL ES
    through SDL. Sideloaded (an unsigned IPA that Xcode or a sideloading tool signs for the user's own Apple ID): no
-   App Store build, so an update is only announced. tvOS 15 or later. */
+   App Store build, so updates are maintained manually in the fork. tvOS 15 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_APPLE_MEM_WARNING 1
@@ -23,6 +23,7 @@
 #define SB_IMG_BUDGET_MB 96
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
+#define MPGC_MANAGED_BUILD 1 /* Only signed builds of this fork are offered to the user. */
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the settings say a new version is out */
 #define SB_UPDATE_BY_SIDELOAD 1 /* ... and to install it the way this one was (no app can install a package on tvOS, and
                                    AltStore and SideStore have no Apple TV app or install link) */

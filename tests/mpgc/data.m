@@ -153,6 +153,17 @@ int main(int argc, char **argv) {
     assert(copa.count == 2 && [copa[0][@"start"] isEqual:copa[1][@"start"]]);
     assert([MPGCMatchChannels(copa[0], draw).firstObject isEqual:@"movistar-laliga3"]);
     assert([MPGCMatchChannels(copa[1], draw).firstObject isEqual:@"movistar-laliga4"]);
+    NSString *list = @"<title>Programación TV de M+ LALIGA 3 jueves 17 de diciembre | Movistar Plus</title>"
+      @"<li class=\"title\"> M+ LALIGA 3</li></ul></li><li class=\"time\"> 15:00</li>"
+      @"<li class=\"title\">Copa (T26/27): Cádiz - Sporting</li></ul></li><li class=\"time\">18:50</li>";
+    NSDate *kick = copa[0][@"start"];
+    assert([MPGCListingURL(copa[0]) hasSuffix:@"/mlig2/2026-12-17"]);
+    NSDictionary *early = MPGCListing(copa[0], [list dataUsingEncoding:4], [kick dateByAddingTimeInterval:-2400]);
+    assert([early[@"empty"] boolValue] && [early[@"from"] timeIntervalSinceDate:kick] == -600);
+    assert([MPGCListing(copa[0], [list dataUsingEncoding:4], kick)[@"same"] boolValue]);
+    assert(!MPGCListing(copa[1], [list dataUsingEncoding:4], kick));
+    NSString *wrong = [list stringByReplacingOccurrencesOfString:@"Cádiz - Sporting" withString:@"Marsella - Celta"];
+    assert([MPGCListing(copa[0], [wrong dataUsingEncoding:4], kick)[@"conflict"] boolValue]);
     NSString *freeTV = [draw stringByReplacingOccurrencesOfString:@"M+ LALIGA 3 (M167)" withString:@"La 1"];
     assert([MPGCCopa([freeTV dataUsingEncoding:4])[0][@"broadcastID"] isEqual:@"La1.TV"]);
     assert(!MPGCCopa(nil).count);

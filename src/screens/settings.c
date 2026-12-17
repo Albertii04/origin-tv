@@ -781,6 +781,7 @@ static void on_trakt_card(int on, void *ud) {
 static unsigned aboutSeen;
 static int about_opts(void) {
   int n = 0;
+#if !MPGC_MANAGED_BUILD
   const char *av = update_avail();
   int st = update_state();
   aboutSeen = update_serial();
@@ -817,6 +818,7 @@ static int about_opts(void) {
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project",
             "A coffee keeps it going. A star helps others find it"); /* its codes in view (sized as if last) */
+#endif
   set_s(&supS[n++], "nerdStats", "Stats for nerds", "Memory, storage and frame times in a corner of the screen", OO, 2,
         "false"); /* under it: the list scrolls to it */
   {
@@ -1360,7 +1362,12 @@ static void build(void) {
         "A matching track from this add-on takes priority over subtitles in the file", subProviderOpts, 1, "");
   subs_provider_opts();
   set_s(&subsS[1], "subsOpenSubtitles", "OpenSubtitles v3",
-        "Include Origin's built-in subtitle results and sync references", OO, 2, "true");
+#if MPGC_MANAGED_BUILD
+        "Incluir resultados de subtítulos y referencias de sincronización",
+#else
+        "Include Origin's built-in subtitle results and sync references",
+#endif
+        OO, 2, "true");
   set_s(&subsS[2], "subtitleSize", "Size", "Also in the player, under Subtitles", SIZES,
         sizeof SIZES / sizeof *SIZES, "2");
   set_s(&subsS[3], "subsColor", "Colour", "", COLORS, 6, "#ffffff");
@@ -1494,7 +1501,11 @@ static void build(void) {
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
     { "Account and system", "Keys", "set_keys", "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 },
+#if MPGC_MANAGED_BUILD
+    { "Account and system", "Diagnóstico", "info", "Estadísticas y registros locales", NULL, supS, nab, 0 },
+#else
     { "Account and system", "About", "info", "Version, updates, logs and support", "about", supS, nab, 0 },
+#endif
     { "", "Log out", "set_out", "", NULL, acctS, 1, 1 }
   };
   ncat = 0;
@@ -2454,7 +2465,7 @@ static int key(int k) {
       return 1;
     }
   }
-  if (k == K_UP && S.idx == 0 && cat->opts == supS) {
+  if (k == K_UP && S.idx == 0 && cat->opts == supS && cat->prev) {
     wnBtn = 1;
     return 1;
   } /* up from About's first row: What's new */
@@ -3686,7 +3697,7 @@ void tv_preferences_input(int token) {
   app_touch();
   if (S.zone == 0 && i < ncat)
     cat_focus(i, 0);
-  else if (S.zone == 1 && i == 1999 && cats[S.cat].opts == supS)
+  else if (S.zone == 1 && i == 1999 && cats[S.cat].opts == supS && cats[S.cat].prev)
     wnBtn = 1;
   else if (S.zone == 1 && i - 1000 < cats[S.cat].n) {
     wnBtn = 0;

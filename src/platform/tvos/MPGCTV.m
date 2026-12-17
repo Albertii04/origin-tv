@@ -356,7 +356,25 @@ static __weak UIAlertController *aceProgress;
 static NSMutableArray<NSString *> *aceQueue;
 static NSString *aceTitle;
 static NSUInteger aceRevision;
-static BOOL aceAuto, aceRetry, aceInternational;
+static BOOL aceAuto, aceRetry, aceInternational, aceDelayed;
+static NSString *aceFixture, *lastFixture, *lastSource;
+static NSMutableSet *skippedSources;
+static double lastSelected;
+static NSString *fixtureKey(NSDictionary *game) {
+  return [NSString stringWithFormat:@"%@/%@",game[@"id"],game[@"start"]];
+}
+static void queueMatch(NSDictionary *game, NSArray *ids) {
+  aceFixture = fixtureKey(game);
+  aceQueue = [ids mutableCopy];
+  if ([aceFixture isEqual:lastFixture] && app_now() - lastSelected < 4 * 3600)
+    [aceQueue removeObjectsInArray:skippedSources.allObjects ?: @[]];
+  else
+    skippedSources = [NSMutableSet set];
+  if (!aceQueue.count && ids.count) {
+    [skippedSources removeAllObjects];
+    lastSource = nil;
+  }
+}
 static double aceLastTime, aceMovedAt;
 
 static double aceGrace;
@@ -383,7 +401,8 @@ static void stopAce(void) {
     mpgc_ace_stop(aceHandle);
   aceHandle = NULL;
   aceInternational = acePlaying = aceAuto = aceRetry = NO;
-  aceKey = aceTitle = nil;
+  aceKey = aceTitle = aceFixture = nil;
+  aceDelayed = NO;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
   aceProgress = nil;
 }
@@ -436,8 +455,8 @@ static void startFixture(NSDictionary *game) {
             toast(keys.count ? "Sin fuentes para este canal." : "No se ha podido confirmar el canal de este partido.", 4500, NULL);
             return;
           }
-          aceQueue = [ids mutableCopy];
-          aceProgress.message = @"Comprobando vídeo y audio de los canales de España…";
+          queueMatch(game, ids);
+          aceProgress.message = [NSString stringWithFormat:@"%@ · %lu señales disponibles", game[@"station"], (unsigned long)aceQueue.count];
         });
       });
     });
@@ -449,7 +468,11 @@ static void raceAce(void) {
   double now = app_now();
   for (int i = 0; i < ACE_SLOTS; ++i) {
     int status = pendingAce[i] ? mpgc_ace_status(pendingAce[i]) : -1;
-    int language = status > 0 ? status >> 16 : 0;
+    if (aceFixture && status > 0 && (status & (1 << 24))) {
+      aceDelayed = YES;
+      status = -1;
+    }
+    int language = status > 0 ? (status >> 16) & 255 : 0;
     if (aceInternational && status > 0 && !language) language = 1;
     if (pendingAce[i] && (status < 0 || (status > 0 && !language) ||
         (!status && now - pendingSince[i] > 52))) {
@@ -475,8 +498,11 @@ static void raceAce(void) {
   if (!active) {
     if (aceRetry)
       player_close();
+    const char *why = aceDelayed ? "Se descartó una señal atrasada y no hay otra compatible." :
+                      (aceFixture && !lastSource) ? "No quedan alternativas. Pulsa de nuevo para reiniciar." :
+                      "Ninguna señal ha entregado vídeo y audio compatibles. Prueba más tarde.";
     stopAce();
-    toast("No hay vídeo disponible con audio compatible. Inténtalo más tarde.", 5000, NULL);
+    toast(why, 5000, NULL);
     return;
   }
   if (best < 0)
@@ -492,6 +518,11 @@ static void raceAce(void) {
     if (i != best && pendingAce[i] && pendingID[i])
       [rest addObject:pendingID[i]];
   [rest addObjectsFromArray:aceQueue];
+  if (aceFixture) {
+    lastFixture = aceFixture;
+    lastSource = pendingID[best];
+    lastSelected = app_now();
+  }
   aceHandle = pendingAce[best];
   pendingAce[best] = NULL;
   aceKey = pendingKey[best];
@@ -1142,7 +1173,56 @@ static void fillItem(NSDictionary *it, Item *out) {
                  }];
 }
 - (void)play:(NSDictionary *)entry {
+  NSString *url = entry[@"fixture"] ? MPGCListingURL(entry) : nil;
+  if (!url || fabs([entry[@"start"] timeIntervalSinceNow]) > 6 * 3600) {
+    [self playChecked:entry listing:nil];
+    return;
+  }
+  NSUInteger rev = _revision;
+  _busy = YES;
+  download([NSURL URLWithString:url], 4, ^(NSData *data) {
+    self->_busy = NO;
+    if (rev != self->_revision) return;
+    if (!onGuide() || app_away() || mp_presenter().presentedViewController) return;
+    [self playChecked:entry listing:MPGCListing(entry, data, NSDate.date)];
+  });
+}
+- (void)playChecked:(NSDictionary *)entry listing:(NSDictionary *)listing {
+  NSDate *from = [listing[@"from"] isKindOfClass:NSDate.class] ? listing[@"from"] : nil;
+  if ([listing[@"empty"] boolValue] || [listing[@"conflict"] boolValue]) {
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.dateFormat = @"HH:mm";
+    NSString *message = [listing[@"conflict"] boolValue] ?
+      [NSString stringWithFormat:@"La programación de %@ indica otro evento: %@.",entry[@"station"],listing[@"title"]] :
+      [from timeIntervalSinceNow] > 0 ?
+        [NSString stringWithFormat:@"%@ empieza a emitir el partido a las %@. Vuelve a pulsar la ficha a partir de esa hora.",entry[@"station"],[fmt stringFromDate:from]] :
+        [NSString stringWithFormat:@"%@ no anuncia ninguna emisión ahora.",entry[@"station"]];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:message preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Volver" style:UIAlertActionStyleCancel handler:nil]];
+    [mp_presenter() presentViewController:sheet animated:YES completion:nil];
+    return;
+  }
 #if MPGC_OUTPACE
+  if (entry[@"fixture"] && lastSource && [lastFixture isEqual:fixtureKey(entry)] && app_now() - lastSelected < 4 * 3600) {
+    [self menu:entry[@"name"] choices:@[@"Seguir viendo", @"Probar otra señal"] select:^(NSString *action) {
+      if ([action isEqual:@"Probar otra señal"]) [skippedSources addObject:lastSource];
+      [self tune:entry airing:[listing[@"same"] boolValue]];
+    }];
+    return;
+  }
+#endif
+  [self tune:entry airing:[listing[@"same"] boolValue]];
+}
+- (void)tune:(NSDictionary *)entry airing:(BOOL)airing {
+#if MPGC_OUTPACE
+  if ([entry[@"tune"][@"aceIDs"] count]) {
+    stopAce();
+    aceAuto = YES;
+    aceTitle = entry[@"name"];
+    queueMatch(entry, entry[@"tune"][@"aceIDs"]);
+    showAceProgress([NSString stringWithFormat:@"%@ · Buscando la señal del partido…\nLa reproducción P2P comparte tu IP con otros pares.",entry[@"station"]]);
+    return;
+  }
   if ([entry[@"aceIDs"] count]) {
     stopAce();
     aceAuto = YES;
@@ -1159,7 +1239,7 @@ static void fillItem(NSDictionary *it, Item *out) {
   }
   if (entry[@"fixture"]) {
     NSTimeInterval until = [entry[@"start"] timeIntervalSinceNow];
-    BOOL window = [entry[@"confirmed"] boolValue] || (until <= 300 && until >= -MPGCFixtureDuration(entry));
+    BOOL window = airing || [entry[@"confirmed"] boolValue] || (until <= 300 && until >= -MPGCFixtureDuration(entry));
     if (window && [entry[@"broadcastID"] length]) {
       for (NSDictionary *ch in _guide.channels)
         if ([ch[@"id"] isEqual:entry[@"broadcastID"]]) {

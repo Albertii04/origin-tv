@@ -22,6 +22,13 @@ for asset in MPGC-spa.mkv MPGC-eng.mkv eng.meta spa.meta; do test ! -e "$app/$as
 test ! -e "$app/english.mkv"
 test ! -e "$app/cast.mkv"
 bin="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+build=$(plutil -extract CFBundleVersion raw "$app/Info.plist")
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$build"
+test "$(plutil -extract version raw "$app/appinfo.json")" = "$build"
+if strings "$bin" | grep -E 'betterstremio.github.io/updates/|api.github.com/repos/betterstremio/origin/releases|Version, updates, logs and support|Check for updates automatically' >/dev/null; then
+  echo 'Unexpected upstream updater in tvOS package' >&2
+  exit 1
+fi
 codesign --verify --deep --strict "$app"
 xcrun vtool -show-build "$bin" | grep 'platform TVOS'
 otool -L "$bin" | grep AVKit.framework

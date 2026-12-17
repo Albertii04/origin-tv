@@ -13,7 +13,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../tools/paths.sh"
 [ "$(uname -s)" = Darwin ] || { echo "the iOS package is made on a Mac"; exit 1; }
 export TVOS_SLICE="${TVOS_SLICE:-device}"
 bash "$ROOT/tools/build.sh" tvos "$@"
-V="$(tr -d '[:space:]' < "$ROOT/VERSION")"; B="$BUILD_ROOT/tvos-$TVOS_SLICE"; P="$BUILD_ROOT/tvos-pkg-$TVOS_SLICE"; A="$P/Payload/Origin.app"
+V="$(plutil -extract CFBundleVersion raw "$ROOT/packaging/tvos/Info.plist")"; B="$BUILD_ROOT/tvos-$TVOS_SLICE"; P="$BUILD_ROOT/tvos-pkg-$TVOS_SLICE"; A="$P/Payload/Origin.app"
 OUT="${OUT:-$ROOT/dist}"; IBS="$IB/tvos"; [ "$TVOS_SLICE" = simulator ] && IBS="$IB/tvsimulator"
 rm -rf "$P"; mkdir -p "$A/Frameworks" "$OUT"
 

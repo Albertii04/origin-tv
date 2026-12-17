@@ -109,6 +109,33 @@ fn audio_tag(buf: &[u8]) -> i32 {
     }
 }
 
+// DVB TDT/TOT on PID 0x14 carries UTC, unlike MPEG PTS which is relative.
+// Some sources strip SI tables entirely. An absent/invalid clock is inconclusive.
+fn delayed_clock(buf: &[u8], now: u64) -> bool {
+    fn bcd(byte: u8, limit: u8) -> Option<u64> {
+        let v = (byte >> 4) * 10 + (byte & 15);
+        (byte & 15 < 10 && v < limit).then_some(u64::from(v))
+    }
+    for p in buf.chunks_exact(188) {
+        if p[0] != 0x47 || p[1] & 0xdf != 0x40 || p[2] != 0x14 || p[3] & 0xd0 != 0x10 {
+            continue;
+        }
+        let pos = if p[3] & 0x20 == 0 { 4 } else { 5 + p[4] as usize };
+        let Some(&offset) = p.get(pos) else { continue };
+        let Some(s) = p.get(pos + 1 + offset as usize..) else { continue };
+        if s.len() < 8 || !matches!(s[0], 0x70 | 0x73) || s[1] & 0x80 != 0 || s[2] < 5 {
+            continue;
+        }
+        let day = u64::from(u16::from_be_bytes([s[3], s[4]]));
+        let (Some(h), Some(m), Some(sec)) = (bcd(s[5], 24), bcd(s[6], 60), bcd(s[7], 60)) else { continue };
+        if day < 40587 { continue; }
+        let stamp = (day - 40587) * 86400 + h * 3600 + m * 60 + sec;
+        // Reject delayed broadcasts, not a headend with an unset clock.
+        return (900..86400).contains(&now.saturating_sub(stamp));
+    }
+    false
+}
+
 async fn serve(cid: String, token: String, status: Arc<AtomicI32>) -> Option<()> {
     let provider = AceProvider::new(Arc::new(Identity::generate()), 0).with_seeding_enabled(false);
     let mut source = timeout(Duration::from_secs(60), async {
@@ -132,7 +159,9 @@ async fn serve(cid: String, token: String, status: Arc<AtomicI32>) -> Option<()>
     .ok()??;
     let listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
     let port = i32::from(listener.local_addr().ok()?.port());
-    status.store(port | (audio_tag(&source.1) << 16), Ordering::Release);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let delayed = i32::from(delayed_clock(&source.1, now.as_secs()));
+    status.store(port | (audio_tag(&source.1) << 16) | (delayed << 24), Ordering::Release);
     let mut client = timeout(Duration::from_secs(20), async {
         let (mut client, _) = listener.accept().await.ok()?;
         let mut data = [0; 8192];
@@ -211,4 +240,20 @@ pub unsafe extern "C" fn mpgc_ace_status(session: &Session) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn mpgc_ace_stop(session: *mut Session) {
     let _ = Box::from_raw(session).cancel.send(());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delayed_clock;
+    #[test]
+    fn only_a_valid_old_dvb_clock_is_rejected() {
+        let mut packet = [0xff; 188];
+        packet[..13].copy_from_slice(&[0x47, 0x40, 0x14, 0x10, 0, 0x70, 0x70, 5, 0xea, 0x60, 0x10, 0x30, 0]);
+        let at = (60000 - 40587) * 86400 + 10 * 3600 + 30 * 60;
+        assert!(!delayed_clock(&packet, at + 50));
+        assert!(delayed_clock(&packet, at + 3 * 3600));
+        packet[11] = 0x6a;
+        assert!(!delayed_clock(&packet, at + 3 * 3600));
+        assert!(!delayed_clock(&[], at));
+    }
 }
