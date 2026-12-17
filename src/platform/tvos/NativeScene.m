@@ -1,6 +1,7 @@
 // UIKit presentation for Origin. The screen models still own layout, account state,
 // playback and the destination of every action. No screen readback or rasterised UI.
 #include "NativeScene.h"
+#include "MPGCBoard.h"
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/keys.h"
@@ -10,7 +11,6 @@
 #include "ui/gfx.h"
 #import <UIKit/UIKit.h>
 extern UIWindow *mp_origin_window(void);
-extern int mpgc_visible(void);
 extern const Hit *mp_hit(int i);
 extern int gfx_in_target(void);
 
@@ -129,6 +129,7 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
 @interface MPStage : UIViewController
 @property (nonatomic, strong) NSMutableArray<MPFocusButton *> *controls;
 @property (nonatomic, strong) NSMutableArray *pool;
+@property (nonatomic, strong) UIView *poster;
 @property (nonatomic, weak) MPFocusButton *preferred;
 @property (nonatomic, assign) int pressed;
 @property (nonatomic, assign) BOOL synchronizing;
@@ -184,6 +185,35 @@ static CGRect clip(void) {
     c = CGRectIntersection(c, CGRectMake(x, y, w, h));
   return c;
 }
+// Group the artwork, title, gradient and focus highlights so UIKit moves
+// them together. The separate video plane stays still when a trailer starts.
+static BOOL groupingPoster;
+void mp_poster_begin(void) {
+  if (!drawing() || UIAccessibilityIsReduceMotionEnabled())
+    return;
+  if (!stage.poster) {
+    UIView *group = [[UIView alloc] initWithFrame:stage.view.bounds];
+    group.userInteractionEnabled = NO;
+    UIInterpolatingMotionEffect *x =
+        [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.x"
+                                                        type:UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
+    x.minimumRelativeValue = @(-9);
+    x.maximumRelativeValue = @9;
+    UIInterpolatingMotionEffect *y =
+        [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.y"
+                                                        type:UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis];
+    y.minimumRelativeValue = @(-5);
+    y.maximumRelativeValue = @5;
+    UIMotionEffectGroup *effect = [UIMotionEffectGroup new];
+    effect.motionEffects = @[ x, y ];
+    [group addMotionEffect:effect];
+    [stage.view addSubview:group];
+    stage.poster = group;
+  }
+  stage.poster.layer.zPosition = nodeCount;
+  groupingPoster = YES;
+}
+void mp_poster_end(void) { groupingPoster = NO; }
 static UIView *part(Class cls, CGRect rect, float opacity) {
   if (opacity < .003 || CGRectIsEmpty(rect) ||
       !isfinite(rect.origin.x + rect.origin.y + rect.size.width + rect.size.height))
@@ -202,9 +232,11 @@ static UIView *part(Class cls, CGRect rect, float opacity) {
       pool[nodeCount] = v;
     else
       [pool addObject:v];
-    [stage.view addSubview:v];
     v.layer.zPosition = nodeCount;
   }
+  UIView *container = groupingPoster ? stage.poster : stage.view;
+  if (v.superview != container)
+    [container addSubview:v];
   nodeCount++;
   v.hidden = NO;
   v.alpha = MIN(1, opacity);
@@ -223,6 +255,16 @@ static UIView *part(Class cls, CGRect rect, float opacity) {
   } else if (v.layer.mask)
     v.layer.mask = nil;
   return v;
+}
+void mp_tile(UIImage *image, float x, float y, float w, float h) {
+  if (!drawing())
+    return;
+  UIImageView *view = (UIImageView *)part(UIImageView.class, frame(x, y, w, h), gfx_opacity_now());
+  view.contentMode = UIViewContentModeScaleToFill;
+  view.layer.contentsRect = CGRectMake(0, 0, 1, 1);
+  view.layer.cornerRadius = 0;
+  view.clipsToBounds = NO;
+  view.image = image;
 }
 int mp_material(float x, float y, float w, float h, float radius) {
   if (!drawing())
@@ -275,6 +317,7 @@ int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
       @"plus" : @"plus",
       @"check" : @"checkmark",
       @"star" : @"star.fill",
+      @"profile" : @"person.crop.circle.fill",
       @"list" : @"list.bullet"
     };
   NSString *name = names[@(key)];
@@ -286,6 +329,9 @@ int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
   UIImageView *v =
       (UIImageView *)part(UIImageView.class, frame(x, y, size, size), (color >> 24) / 255. * gfx_opacity_now());
   v.contentMode = UIViewContentModeScaleAspectFit;
+  v.layer.contentsRect = CGRectMake(0, 0, 1, 1);
+  v.layer.cornerRadius = 0;
+  v.clipsToBounds = NO;
   v.image = glyph;
   v.tintColor = rgb(color | 0xff000000);
   return 1;
@@ -311,12 +357,19 @@ int mp_shape(float x, float y, float w, float h, float radius, uint32_t a, uint3
     l.shadowOffset = CGSizeZero;
     l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:v.bounds cornerRadius:l.cornerRadius].CGPath;
   }
+  l.locations = nil;
   if (a == b) {
     l.colors = nil;
     l.backgroundColor = (stroke || blur) ? nil : rgb(a).CGColor;
   } else {
     l.backgroundColor = nil;
     l.colors = @[ (id)rgb(a).CGColor, (id)rgb(b).CGColor ];
+    // A wide poster's overlay covers the full picture. Keep the sky clear
+    // and build contrast only towards the bottom, under the title.
+    if (!horizontal && a == 0 && !(b & 0xffffff) && h > 400 && radius > 0) {
+      l.colors = @[ (id)rgb(a).CGColor, (id)rgb(a).CGColor, (id)rgb(b).CGColor ];
+      l.locations = @[ @0, @.38, @1 ];
+    }
     l.startPoint = CGPointZero;
     l.endPoint = horizontal ? CGPointMake(1, 0) : CGPointMake(0, 1);
   }
@@ -576,6 +629,38 @@ static int command(UIPressType type) {
       }
     }
   }
+  if (hit.focus == mpgc_header_focus) {
+    UILabel *caption = [button viewWithTag:101];
+    if (!caption) {
+      caption = [UILabel new];
+      caption.tag = 101;
+      caption.textAlignment = NSTextAlignmentCenter;
+      caption.font = [UIFont systemFontOfSize:28 weight:UIFontWeightMedium];
+      caption.adjustsFontSizeToFitWidth = YES;
+      caption.minimumScaleFactor = .80;
+      caption.isAccessibilityElement = NO;
+      [button addSubview:caption];
+      button.layer.cornerRadius = 30;
+      if (!hit.a) {
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+        icon.tag = 102;
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        [button addSubview:icon];
+      }
+    }
+    caption.text = label;
+    caption.textColor = active ? UIColor.blackColor : UIColor.whiteColor;
+    button.backgroundColor = active ? UIColor.whiteColor : UIColor.clearColor;
+    caption.frame = CGRectInset(button.bounds, 10, 0);
+    if (!hit.a) {
+      CGFloat width = MIN(button.bounds.size.width - 58, ceil(caption.intrinsicContentSize.width));
+      CGFloat x = floor((button.bounds.size.width - 38 - width) / 2);
+      UIView *icon = [button viewWithTag:102];
+      icon.frame = CGRectMake(x, 16, 28, 28);
+      icon.tintColor = caption.textColor;
+      caption.frame = CGRectMake(x + 38, 0, width, 60);
+    }
+  }
   button.accessibilityLabel = label.length ? label : nil;
   button.accessibilityTraits = UIAccessibilityTraitButton | (active ? UIAccessibilityTraitSelected : 0);
   return button;
@@ -660,12 +745,15 @@ static int command(UIPressType type) {
     // and the press animation. Keep labels and badges above their artwork.
     UIImageView *art = b.art;
     BOOL found = NO;
-    if (!b.playerKind && !b.binding.nav && b.bounds.size.height > 96 && !CGRectIntersectsRect(b.frame, hole) &&
-        !UIAccessibilityIsReduceMotionEnabled()) {
+    // The expanded title is composed of artwork, a gradient, badges and a
+    // video cutout. Never let tvOS scale its bitmap independently of the rest.
+    BOOL cinematic = b.bounds.size.height >= 400 && b.bounds.size.width > 320;
+    if (!cinematic && !b.playerKind && !b.binding.nav && b.bounds.size.height > 96 &&
+        !CGRectIntersectsRect(b.frame, hole) && !UIAccessibilityIsReduceMotionEnabled()) {
       for (int j = nodeCount - 1; j >= 0; j--) {
         UIImageView *v = _pool[j];
-        if (![v isKindOfClass:UIImageView.class] || v.image.renderingMode == UIImageRenderingModeAlwaysTemplate ||
-            v.alpha < .85 || v.hidden)
+        if (v.superview == self.poster || ![v isKindOfClass:UIImageView.class] ||
+            v.image.renderingMode == UIImageRenderingModeAlwaysTemplate || v.alpha < .85 || v.hidden)
           continue;
         CGRect f = v.frame;
         if (!CGRectContainsPoint(b.frame, v.center) || f.size.width < .67 * b.bounds.size.width ||
@@ -730,7 +818,7 @@ void mp_scene_stop(void) {
 void mp_scene_begin(void) {
   recording = NO;
   UIViewController *host = mp_origin_window().rootViewController;
-  if (!host || !mp_origin_window().windowScene || mpgc_visible() || !app_splash_done || app_away()) {
+  if (!host || !mp_origin_window().windowScene || !app_splash_done || app_away()) {
     if (stage)
       mp_scene_stop();
     return;
@@ -746,6 +834,7 @@ void mp_scene_begin(void) {
     remote_pad_reset();
   }
   stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
+  groupingPoster = NO;
   recording = YES;
   nodeCount = modalStart = bindCount = targetCount = 0;
   hole = CGRectZero;

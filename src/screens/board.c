@@ -1,4 +1,7 @@
 #include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/MPGCBoard.h"
+#endif
 #include "core/saved_collections.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
@@ -100,6 +103,10 @@ typedef struct {
   /* a collection's row: tiles, not titles (no Item, so no details, trailer or hold menu come near them) */
   const ColFolder *tiles;
   int ntiles;
+#if SB_REMOTE_PAD
+  int mpRole, mpSection;
+  ColFolder *localTiles;
+#endif
   int answered;
   int recsPg; /* the recs page its recsIdx belongs to (RECS_PG_*) */
   int recsIdx, nrec; /* a For You row: its row in recs.c (-1 other rows) and its card count; its items are loaded only
@@ -202,6 +209,9 @@ static Board
  * rebuilds) */
 static int discBoard = 1;
 static const ColFolder *colFolder;
+#if SB_REMOTE_PAD
+int mpgc_in_provider(void) { return SCR == SCR_COL && colFolder == mpgc_provider(); }
+#endif
 static double colAt;
 static Board *cur(void) {
   return SCR == SCR_HOME ? &boards[0] : SCR == SCR_DISC ? &boards[discBoard] : SCR == SCR_COL ? &boards[2] : NULL;
@@ -209,7 +219,7 @@ static Board *cur(void) {
 /* laid out as Home (the billboard, the cinematic rows): Home, and the Shows / Movies tabs in the cinematic layout; the
    other Discover board (phones, the classic layout) keeps its own spotlight */
 static int lay0(const Board *b) {
-  return b->kind == 0 || (b->kind == 1 && b->cine);
+  return b->kind == 0 || b->cine;
 }
 static int spot1(const Board *b) {
   return b->kind == 1 && !b->cine && b->dtype != 3; /* (the Catalogue has no spotlight, in either layout) */
@@ -251,9 +261,21 @@ int board_focus_pos(int *row, int *col, int *nrows) {
   return SCR == SCR_HOME;
 }
 static float card_w(const Row *r) {
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER)
+    return (SB_W - 96 - (r->ntiles - 1) * RGAP) / r->ntiles;
+  if (r->mpRole == MP_CHANNEL)
+    return 435;
+#endif
   return r->wide ? RW_W : RC_W;
 }
 static float card_h(const Row *r) {
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER)
+    return r->mpRole == MP_DOCK ? card_w(r) * .6f : 72;
+  if (r->mpRole == MP_CHANNEL)
+    return 184;
+#endif
   return r->wide ? RW_H : RC_H;
 }
 static float row_h(const Row *r) {
@@ -463,6 +485,10 @@ static void prep_free(Row *r) {
 }
 static void row_clear(Row *r) {
   itemlist_clear(&r->items);
+#if SB_REMOTE_PAD
+  free(r->localTiles);
+  r->localTiles = NULL;
+#endif
   prep_free(r);
 }
 /* the name at a card's foot: a row that asks for it, or an AniList cover in an Anime row (no logo to carry the name) */
@@ -490,6 +516,36 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   tween_set(&r->a, 1);
   return r;
 }
+#if SB_REMOTE_PAD
+static void mp_row(void *ctx, const char *title, int role, int section, int count) {
+  Board *b = ctx;
+  if (count < 1)
+    return;
+  Row *r = row_add(b, title, role != 0, 0);
+  if (!r)
+    return;
+  r->mpRole = role;
+  r->mpSection = section;
+  if (role) {
+    r->localTiles = calloc((size_t)count, sizeof(ColFolder));
+    if (!r->localTiles)
+      return;
+    r->tiles = r->localTiles;
+    r->ntiles = count;
+    for (int i = 0; i < count; ++i)
+      mpgc_fill(b->dtype == 5, section, i, NULL, &r->localTiles[i]);
+  } else {
+    r->items.items = calloc((size_t)count, sizeof(Item));
+    if (!r->items.items)
+      return;
+    r->items.total = r->items.n = count;
+    for (int i = 0; i < count; ++i)
+      mpgc_fill(0, section, i, &r->items.items[i], NULL);
+  }
+  r->hidden = 0;
+  r->resolved = 1;
+}
+#endif
 /* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
 static void row_set_def(Row *r, const CatalogDef *def) {
   r->def = *def;
@@ -503,6 +559,13 @@ static void row_set_def(Row *r, const CatalogDef *def) {
 static void slide_row_k(Row *r, int force) {
   float off = r->col > 0 ? r->col * step_of(r) : 0;
   if (force || !app_ptr_hold()) {
+#if SB_REMOTE_PAD
+    if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER) {
+      tween_set(&r->off, 0);
+      tween_set(&r->pos, 0);
+      return;
+    }
+#endif
     tween_to(&r->off, off, tv_reduce_motion() ? 0 : .38f, EASE_TV);
     tween_to(&r->pos, r->col > 0 ? (float)r->col : 0, tv_reduce_motion() ? 0 : .38f, EASE_TV);
   }
@@ -678,6 +741,13 @@ static void col_rows(Board *b, const ColFolder *f) {
   colAt = app_now();
   colPend = 0;
   colSearched = 0;
+#if SB_REMOTE_PAD
+  b->cine = f == mpgc_provider() && strcmp(store_get("homeLayout", "cinematic"), "classic");
+  if (f == mpgc_provider()) {
+    mpgc_rows(b, 0, mp_row);
+    return;
+  }
+#endif
   if (!f)
     return;
   static CatalogDef x[MAXROWS];
@@ -1080,6 +1150,12 @@ static void bill_fill(Board *b, int first, int pg) {
     b->featIdx = 0;
   for (int i = 0; i < NFEAT; i++)
     tween_set(&b->dotW[i], i == b->featIdx ? 34 : 10);
+#if SB_REMOTE_PAD
+  // Keep the dock in view at launch. Up still opens the featured billboard.
+  if (!b->kind && (first || !was))
+    b->featOn = 0;
+  else
+#endif
   if ((first || !was) && b->cine)
     b->featOn = 1; /* Home opens on its billboard */
 }
@@ -1190,11 +1266,12 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   int hadN = b->n, oldRow = b->rowIdx;
   Item *was = NULL;
   int nwas = 0; /* Continue Watching as it was, to find one taken out of it */
-  if (keep && !disc && b->n && b->rows[0].isCw && b->rows[0].items.n) {
-    nwas = b->rows[0].items.n;
+  Row *previousCw = keep && !disc ? board_cw_find(b) : NULL;
+  if (previousCw && previousCw->items.n) {
+    nwas = previousCw->items.n;
     was = malloc(sizeof(Item) * (size_t)nwas);
     if (was)
-      memcpy(was, b->rows[0].items.items, sizeof(Item) * (size_t)nwas);
+      memcpy(was, previousCw->items.items, sizeof(Item) * (size_t)nwas);
     else
       nwas = 0;
   }
@@ -1206,13 +1283,16 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (!disc) {
     b->cine = b->kind == 0 && strcmp(store_get("homeLayout", "cinematic"), "classic");
     bill_fill(b, !keep, 0);
+#if SB_REMOTE_PAD
+    mpgc_rows(b, -1, mp_row);
+#endif
     board_cw_row(b);
     home_recs_rows(b);
   }
   if (!disc && !was)
     pinned_rows(b);
   if (was) {
-    Row *r = b->n && b->rows[0].isCw ? &b->rows[0] : NULL;
+    Row *r = board_cw_find(b);
     if (r && r->items.n == nwas - 1)
       for (int i = 0; i < nwas; i++) {
         int in = 0;
@@ -1220,7 +1300,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
           in = !strcmp(r->items.items[j].id, was[i].id);
         if (!in) {
           b->remIt = was[i];
-          b->remRow = 0;
+          b->remRow = (int)(r - b->rows);
           b->remIdx = i;
           b->remAt = app_now();
           break;
@@ -1271,8 +1351,16 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     ani_rows(b);
     nd = 0;
   } else if (live) {
-    live_favourites(b);
-    nd = sb_live_defs(defs, MAXROWS - b->n);
+#if SB_REMOTE_PAD
+    mpgc_rows(b, 1, mp_row);
+    if (!mpgc_addon_channels())
+      nd = 0;
+    else
+#endif
+    {
+      live_favourites(b);
+      nd = sb_live_defs(defs, MAXROWS - b->n);
+    }
   } else if (fy)
     nd = 0;
   else if (kb) {
@@ -2324,12 +2412,17 @@ static void crop_logo(const Item *it, const CardPrep *cp, float x, float y, floa
 }
 /* the open card's own logo and badges (cinematic Home) */
 static void cine_card_art(const Item *it, float ox, float cy, float ow, float ch, float ek, int rtl) {
+#if SB_REMOTE_PAD
+  gfx_clip_push(ox, cy, ow, ch);
+  gfx_rrect_v(ox, cy, ow, ch, CARD_R, BLACK_A(0), BLACK_A((int)(196 * ek)));
+#else
   gfx_rrect_v(ox, cy + ch * 0.45f, ow, ch * 0.55f, CARD_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(190 * ek)));
+#endif
   char lu[512];
   logo_src(it, lu, sizeof lu);
   float lw, lh;
   GLuint lt;
-  if (logo_fit(lu, 360, 130, &lw, &lh, &lt))
+  if (logo_fit(lu, ow < 416 ? ow - 56 : 360, 130, &lw, &lh, &lt))
     gfx_image(lt, rtl ? ox + ow - 28 - lw : ox + 28, cy + ch - 28 - lh, lw, lh, 0, WHITE_A((int)(255 * ek)), 0, 0, 1,
               1);
   else if ((!lu[0] || img_failed(lu)) && it->name[0])
@@ -2352,6 +2445,9 @@ static void cine_card_art(const Item *it, float ox, float cy, float ow, float ch
     text_draw(t, px + 44, byy + (42 - text_line_height(21)) / 2, 21, 600, WHITE_A((int)(255 * ek)), 0, 0, ALIGN_LEFT);
     byy -= 50;
   }
+#if SB_REMOTE_PAD
+  gfx_clip_pop();
+#endif
 }
 /* a Top 10 numeral: an outline (the number in light ink at eight offsets, then in the page colour on top) */
 static void rank_draw(int n, float x, float y, float h) {
@@ -2537,6 +2633,10 @@ void board_disc_type_set(int t) {
 static void enter_disc(const void *p) {
   (void)p;
   board_leave();
+#if SB_REMOTE_PAD
+  if (discBoard == B_LIVE)
+    mpgc_live_enter();
+#endif
   if (discBoard == B_ANIME && boards[B_ANIME].built)
     anime_page_open();
   board_enter_k(&boards[discBoard]);
@@ -2578,6 +2678,10 @@ void board_col_tick(void) {
 }
 static int board_key(Board *b, int k);
 static int key_col(int k) {
+#if SB_REMOTE_PAD
+  if (k == K_BACK && mpgc_in_provider() && topNav.active)
+    topnav_leave();
+#endif
   return board_key(&boards[2], k);
 }
 /* the next page when the focus is a few cards from the row's end (the official apps load a catalog's pages the same
@@ -2976,6 +3080,12 @@ static int board_key(Board *b, int k) {
     if (it)
       app_open_item(it);
     else if (r->ntiles && r->col < r->ntiles) {
+#if SB_REMOTE_PAD
+      if (r->mpRole) {
+        mpgc_choose(b->dtype == 5, r->mpSection, r->col);
+        return 1;
+      }
+#endif
       const ColFolder *f = &r->tiles[r->col];
       app_go(SCR_COL, &f, 0);
     } else if (see_all(r) && r->col == r->items.n)
@@ -3181,7 +3291,7 @@ static void board_tick(float dt) {
     return;
   if (b->kind == 1 && b->dtype == 4)
     ani_tick(b);
-  if (kindb(b) && b->n && b->rows[b->rowIdx].hidden) {
+  if ((kindb(b) || b->kind == 0) && b->n && b->rows[b->rowIdx].hidden) {
     int first = first_visible_row(b, 0, 1);
     if (first >= 0) {
       b->rowIdx = first;
@@ -3681,7 +3791,8 @@ static void card_hit(float x, float y, float w, float h, int ri, int col) {
   if (b && ri >= 0 && ri < b->n) {
     Row *row = &b->rows[ri];
     mp_binding(focusOn(b) && b->rowIdx == ri && row->col == col,
-               col >= 0 && col < row->items.n ? row->items.items[col].name : NULL);
+               col >= 0 && col < row->items.n ? row->items.items[col].name :
+               col >= 0 && col < row->ntiles ? row->tiles[col].title : NULL);
   }
 #endif
 }
@@ -3891,6 +4002,20 @@ static void row_lay(const Board *b, const Row *r, int ri, RowLay *L) {
   } /* (the first moment of a step back) */
   float E = (r->wide ? 0 : CARD_OPEN_W - card_w(r)) * open;
   L->slot = slot_row(b, r, ri);
+#if SB_REMOTE_PAD
+  if (L->slot && !tv_reduce_motion()) {
+    L->slot = 0;
+    L->shift = 0;
+    L->a = k;
+    L->b = k + 1;
+    L->wA = 1 - t;
+    L->wB = t;
+    L->exA = E * (1 - t);
+    L->exB = E * t;
+    L->off = p * step;
+    return;
+  }
+#endif
   L->shift = 0;
   if (L->slot) {
     L->a = r->col;
@@ -4158,7 +4283,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     }
     img_prefetch_mode(0);
   }
-  if (L.slot && near)
+  if ((L.slot || slot_row(b, r, ri)) && near)
     row_ahead(r, (int)cw, (int)ch);
   if (active && r->col < r->items.n) {
     float x = 48 + lay_x(&L, r->col, step) + rk0 + (rem && r->col >= b->remIdx ? step * (1 - rk) : 0);
@@ -4171,6 +4296,11 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       gfx_opacity_push(ra);
     float hp = app_hold_progress();
     unsigned long long lk = lift_key(r, r->col);
+#if SB_REMOTE_PAD
+    int grouped = b->cine && !r->wide && ek >= .999f && btr_card_alpha() <= .001f;
+    if (grouped)
+      mp_poster_begin();
+#endif
     lift_begin_z(lk, 1, hp, ox, cy, ow, ch, CARD_R,
                  0.06f * (1 - ek)); /* (still when open: the video's rectangle cannot scale with it) */
     if (ex > 0)
@@ -4202,6 +4332,10 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     if (b->cine && ek > 0.001f)
       cine_card_art(&r->items.items[r->col],ox,cy,ow,ch,ek*(1-sd),rtl);
     lift_end(lk,ox,cy,ow,ch,CARD_R);
+#if SB_REMOTE_PAD
+    if (grouped)
+      mp_poster_end();
+#endif
     if (ek >= 0.999f) {
       btr_card_rect(ox, cy + b->hostY.v + (spotk(b) ? b->spotY.v : 0), ow, ch);
       float va = btr_card_alpha();
@@ -4235,6 +4369,13 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         unsigned long long lk = lift_key(r, i);
         card_hit(x, cy, cw, ch, ri, i);
         card_peek(b, r, ri, i, x, cw, 0);
+#if SB_REMOTE_PAD
+        if (r->mpRole) {
+          // tvOS lifts the complete tile, including the brand background.
+          mpgc_draw(b->dtype == 5, r->mpSection, i, on, x, cy, cw, ch);
+          continue;
+        }
+#endif
         lift_begin(lk, on, 0, x, cy, cw, ch, CARD_R);
         GLuint tx = f->cover[0] && near ? img_get_shaped(f->cover, (int)cw, (int)ch, CARD_R, fit) : 0;
         int pic = tx != 0;
@@ -4363,7 +4504,11 @@ static void board_draw(void) {
     snprintf(m, sizeof m, "%s: %s", T("This needs an addon that is not installed"), colFolder->src[0].addonId);
     text_draw(m, SB_W / 2, SB_H / 2, 31, 600, WHITE_A(204), 0, SB_W - 96, ALIGN_CENTER);
   } /* no row could be made: why, rather than nothing found */
-  if (b->kind == 2 && app_now() - colAt > 6) {
+  if (b->kind == 2 && app_now() - colAt > 6
+#if SB_REMOTE_PAD
+      && !mpgc_in_provider()
+#endif
+      ) {
     int any = 0;
     for (int i = 0; i < b->n && !any; i++)
       any = !b->rows[i].hidden;
@@ -4488,6 +4633,10 @@ int board_home_ready(void) {
   Board *b = &boards[0];
   if (!first_cards(b, 2))
     return 0;
+#if SB_REMOTE_PAD
+  if (b->cine && tile_cur(b))
+    return 1;
+#endif
   if (!b->heroSet || !b->heroShown)
     return 0;
   if (b->cine)

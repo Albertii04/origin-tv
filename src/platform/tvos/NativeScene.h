@@ -4,10 +4,11 @@
 // Main-thread contract between the portable screen models and the Apple TV view hierarchy.
 void mp_scene_begin(void);
 void mp_scene_end(void);
+void mp_poster_begin(void);
+void mp_poster_end(void);
 int mp_scene_visible(void);
 int mp_scene_owns_remote(void);
 void mp_keyboard(int active);
-int mpgc_visible(void);
 void mpgc_tick(void);
 void mp_scene_modal(void);
 void mp_scene_stop(void);

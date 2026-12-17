@@ -1047,7 +1047,12 @@ int main(int argc, char **argv) {
       }
     }
   } /* development: tests/nuvio */
+  // tvOS presents the same Home board to guests, with a sign-in tile in the dock.
+#if SB_REMOTE_PAD
+  {
+#else
   if (sb_signed_in() || getenv("SB_SKIP_LOGIN")) {
+#endif
 #if SB_PRECISE_POINTER_NAV
     app_splash_done = 1;
 #endif
@@ -1056,10 +1061,12 @@ int main(int argc, char **argv) {
     splash_start(1, 0);
 #endif
   } /* SB_SKIP_LOGIN: the default rows without an account (development) */
+#if !SB_REMOTE_PAD
   else {
     app_splash_done = 1;
     app_go(SCR_LOGIN, NULL, 1);
   }
+#endif
   profiles_at_start(); /* a Nuvio account: "Who's watching?", with Home built behind it for the last profile */
   boot_mark("page");
 
@@ -1133,8 +1140,6 @@ int main(int argc, char **argv) {
       if (mp_scene_owns_remote() &&
           (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || (e.type >= SDL_MOUSEMOTION && e.type <= SDL_MOUSEWHEEL) ||
            (e.type >= SDL_FINGERDOWN && e.type <= SDL_FINGERMOTION)))
-        continue;
-      if (mpgc_visible() && e.type >= SDL_KEYDOWN && e.type < SDL_DROPFILE)
         continue;
       if (remote_pad_event(&e))
         continue;

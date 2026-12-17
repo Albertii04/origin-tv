@@ -247,7 +247,10 @@ played:
           fprintf(stderr, "[btr] showing %dx%d\n", video_width(), video_height());
           B.endFade = 0;
           B.pauseAt = 0;
-          if (!bgt_clip()) {
+#if !SB_REMOTE_PAD
+          if (!bgt_clip())
+#endif
+          {
             B.volGen = video_load_generation();
             video_set_volume(atoi(store_get("bgTrailerVol", "70")),
                              1800); /* the sound comes up softly to the chosen level */

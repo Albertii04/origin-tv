@@ -6,6 +6,11 @@ test -d "$app"
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = MPGC.TV
 test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = AppleTVOS
 test -s "$app/Assets.car"
+test -s "$app/Providers/atp.jpg"
+test -s "$app/Providers/hbm.jpg"
+for provider in nfx dnp hbm atp amp; do
+  test -s "$app/Providers/$provider.png"
+done
 test -s "$app/Frameworks/libmpv.dylib"
 test -s "$app/libsbengine.dylib"
 test ! -e "$app/qa.mp4"

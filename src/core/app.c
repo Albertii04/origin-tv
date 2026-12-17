@@ -1,4 +1,7 @@
 #include "platform/tvos/remote.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/MPGCBoard.h"
+#endif
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
@@ -783,6 +786,10 @@ int app_anime_on(void) {
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
 int app_disc_tab_on(int t) {
+#if SB_REMOTE_PAD
+  if (t == 5)
+    return 1;
+#endif
   return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0
          : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0
          : t == 3 ? app_catalogue_on()
@@ -813,7 +820,11 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
                             : board_disc_type() == 4 ? NAV_ANIME
                             : board_is_live()        ? NAV_LIVE
                                                      : NAV_SHOWS)
+#if SB_REMOTE_PAD
+         : s == SCR_COL  ? NAV_HOME
+#else
          : s == SCR_COL  ? NAV_CATALOGUE
+#endif
          : s == SCR_LIB  ? NAV_LIB
          : s == SCR_SET  ? NAV_SET
                          : -1;
@@ -975,6 +986,24 @@ static void topnav_nudge(void) {
 /* the pill leaves on the key press; the screen follows once the remote rests (150 ms): building a screen in
    the same moment starves the slide, and passing through a tab on the way to another one no longer builds it */
 static int topnav_key(int k) {
+#if SB_REMOTE_PAD
+  if (mpgc_in_provider())
+    return mpgc_header_key(k);
+  if (topNav.idx == NAV_SET) {
+    if (k == K_RIGHT) {
+      topNav.idx = NAV_SEARCH;
+      topnav_paint();
+    } else if (k == K_OK || k == K_DOWN)
+      mpgc_profiles();
+    return 1;
+  }
+  if (k == K_LEFT && topNav.idx == NAV_SEARCH) {
+    topnav_flush(1);
+    topNav.idx = NAV_SET;
+    topnav_paint();
+    return 1;
+  }
+#endif
   if (update_pill_key(k, topNav.idx == NAV_SEARCH)) {
     topnav_paint();
     return 1;
@@ -1063,7 +1092,11 @@ static void chip_act(int i, int b) {
     app_overlay = NULL;
   }
   if (i == NAV_SET) {
+#if SB_REMOTE_PAD
+    mpgc_profiles();
+#else
     profpanel_open();
+#endif
     return;
   }
   body_seen();
@@ -1101,6 +1134,10 @@ void app_profile_pic(float x, float y, float D, float r) {
         return;
       }
   }
+#if SB_REMOTE_PAD
+  if (mp_symbol("profile", x, y, D, WHITE_A(235)))
+    return;
+#endif
   gfx_rrect(x, y, D, D, r, RGB(0x3a, 0x3a, 0x44));
   initial_draw(sb_user_email(), x + D / 2, y + D / 2, D);
 }
@@ -1110,6 +1147,12 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
+#if SB_REMOTE_PAD
+  if (mpgc_in_provider()) {
+    mpgc_header();
+    return;
+  }
+#endif
   if (liveVis != app_disc_tab_on(5))
     topNav.laidOut = 0; /* Live TV's addon came or went */
   if (!topNav.laidOut)
@@ -1201,7 +1244,11 @@ void topnav_draw(void) {
     float pk = profpanel_k(); /* the menu out: its card holds the picture */
     if (pk < 0.001f)
       app_profile_pic(px, py, PIC_D, 8);
-    if (app_ptr_over(rtl ? px - 34 : px, BAR_Y - 30, PIC_D + 34, BAR_H))
+    if (app_ptr_over(rtl ? px - 34 : px, BAR_Y - 30, PIC_D + 34, BAR_H)
+#if SB_REMOTE_PAD
+        || (topNav.active && topNav.idx == NAV_SET)
+#endif
+        )
       gfx_ring(px - 4, py - 4, PIC_D + 8, PIC_D + 8, 12, 2, WHITE_A(204));
     if (nk < 0.999f && pk < 0.999f) {
       gfx_opacity_push((1 - nk) * (1 - pk));
@@ -1764,8 +1811,7 @@ void app_back(void) {
       topnav_paint();
     } else {
 #if SB_REMOTE_PAD
-      extern void mpgc_back(void);
-      mpgc_back();
+      topnav_leave();
 #else
       exit_ask();
 #endif

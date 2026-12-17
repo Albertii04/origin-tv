@@ -456,8 +456,7 @@ static int key(int k) {
   }
 #if SB_REMOTE_PAD
   if (k == K_BACK) {
-    extern void mpgc_back(void);
-    mpgc_back();
+    app_go(SCR_HOME, NULL, 1);
     return 1;
   }
 #elif !SB_MAC_UI
