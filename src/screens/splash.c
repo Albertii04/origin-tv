@@ -164,9 +164,16 @@ static float word_draw(float ox, float oy, int px, float draw, float rev, uint32
 }
 float splash_wordmark_draw(float x, float y, int px, uint32_t c) {
   float R = O_R * px;
+#if SB_REMOTE_PAD
+  text_draw("MPGC.TV", x, y - .20f*px, px, 800, c, 0, 0, ALIGN_LEFT);
+  return text_width("MPGC.TV",px,800,0);
+#endif
   return word_draw(x + R, y + R, px, 1, 1, c);
 }
 float splash_wordmark_width(int px) {
+#if SB_REMOTE_PAD
+  return text_width("MPGC.TV",px,800,0);
+#endif
   return (O_ADV - O_LSB) * px + text_width("rigin", px, 700, 0);
 }
 
@@ -222,6 +229,14 @@ void splash_draw(void) {
     return;
   } /* right after signing in: the same loading carries on, no mark */
   float t = frozen >= 0 ? frozen : animStart > 0 ? (float)(app_now() - animStart) : 0;
+#if SB_REMOTE_PAD
+  float a0 = ease_apply(EASE_CSS_EASEOUT, t / .5f);
+  gfx_opacity_push(1 - ease_apply(EASE_IN_OUT, x));
+  gfx_rect(0,0,SB_W,SB_H,RGB(7,12,31));
+  text_draw("MPGC.TV", SB_W/2, SB_H/2 - 88 + (1-a0)*15, 132, 800, WHITE_A((int)(255*a0)), 0,0,ALIGN_CENTER);
+  gfx_opacity_pop();
+  return;
+#endif
   int px = word_px();
   float R = O_R * px, Ri = O_IN * px, W = splash_wordmark_width(px), cy = SB_H / 2;
   /* 1. the O draws itself round, at the centre of the screen (0 to 0.42 s) */

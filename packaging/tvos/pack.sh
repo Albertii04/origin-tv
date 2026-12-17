@@ -9,6 +9,7 @@
 # compiled by Xcode, which a plain script does not make; the app shows as a blank tile. There is no App Store build (the
 # GPL and the store's terms do not go together, and signing needs a paid Apple developer account the project does not have).
 set -euo pipefail
+export APPID="${APPID:-tv.mpgc.app}"
 source "$(dirname "${BASH_SOURCE[0]}")/../../tools/paths.sh"
 [ "$(uname -s)" = Darwin ] || { echo "the iOS package is made on a Mac"; exit 1; }
 export TVOS_SLICE="${TVOS_SLICE:-device}"
@@ -28,7 +29,7 @@ cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences
 python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"
-printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/appinfo.json"
+printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "MPGC.TV"\n}\n' "$APPID" "$V" > "$A/appinfo.json"
 L="$A/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
 rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt" "$L/mpv-ios-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
 
