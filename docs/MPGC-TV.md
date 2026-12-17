@@ -39,6 +39,8 @@ Puedes desactivarlo en **Ajustes → Reproducción → Seguir viendo en la panta
 
 ## Reproducción
 
+- Desde la compilación 4.12, la ficha de una película busca enlaces en los [canales de Balandro y Alfa adaptados a tvOS](TV-Sources.md). Las cifras junto a Reproducir indican archivos distintos encontrados. La comprobación de pares y pistas de audio empieza al reproducir. Puedes desactivar cada proveedor en **Ajustes → Reproducción**.
+
 - La compilación 4.9 activa una vez la selección automática por idioma y calidad. Para cambiar el idioma usa **Ajustes → Preferencias → Idioma de audio**. **Reproducir** y **Reanudar** vuelven a comparar las fuentes. Mantén pulsado el botón de reproducción de la ficha para elegir a mano. **Solo fuentes reproducibles** omite WatchHub y TMDB Streaming en la consulta de enlaces y descarta accesos externos. Los complementos siguen instalados.
 - En español, la app da prioridad al castellano explícito. Una bandera es una pista menos fiable. Una lista larga de banderas puede indicar subtítulos. Con prioridad de idioma, la selección automática P2P exige alguna indicación del audio solicitado o alternativo cuando conoce el código. Las etiquetas «Dual» y «Multi» por sí solas no bastan. Una fuente mal etiquetada podría quedar fuera. La selección manual sigue disponible.
 - En la ficha, junto a **Reproducir**, el altavoz abre **Idioma de audio**. La elección se guarda localmente por perfil y por película o serie. Las opciones son usar los ajustes generales, español con preferencia por el castellano e inglés. Al elegir inglés se usa también en la selección automática, al reanudar y en el reproductor. Los episodios con identificador de IMDb comparten la preferencia de su serie.

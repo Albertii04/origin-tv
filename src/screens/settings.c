@@ -380,7 +380,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[15], playS[18];
+static Setting playBase[15], playS[20];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[8];
@@ -1166,6 +1166,12 @@ static void play_layout(void) {
 #if SB_REMOTE_PAD
   set_s(&playS[n], "mpDirectOnly", "Solo fuentes reproducibles",
         "Oculta WatchHub, TMDB Streaming y enlaces que requieren abrir otra aplicación.", OO, 2, "true");
+  playS[n++].raw = 1;
+  set_s(&playS[n], "mpBalandro", "Balandro",
+        "Consulta canales de Balandro al abrir la ficha. El P2P empieza al reproducir y comparte tu IP con otros pares.", OO, 2, "true");
+  playS[n++].raw = 1;
+  set_s(&playS[n], "mpAlfa", "Alfa",
+        "Consulta canales de Alfa al abrir la ficha. Los canales compartidos con Balandro se consultan una sola vez.", OO, 2, "true");
   playS[n++].raw = 1;
   set_s(&playS[n], "mpTopShelf", "Seguir viendo en la pantalla de inicio",
         "Muestra carátulas en la pantalla de inicio del Apple TV. Se ocultan en perfiles con PIN.", OO, 2, "true");

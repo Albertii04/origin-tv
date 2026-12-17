@@ -18,6 +18,7 @@ done
 test -s "$app/Frameworks/libmpv.dylib"
 test -s "$app/libsbengine.dylib"
 test ! -e "$app/qa.mp4"
+for asset in MPGC-spa.mkv MPGC-eng.mkv eng.meta spa.meta; do test ! -e "$app/$asset"; done
 test ! -e "$app/english.mkv"
 test ! -e "$app/cast.mkv"
 bin="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
@@ -32,7 +33,8 @@ otool -L "$bin" | grep SwiftUI.framework
 for symbol in MPMediaBlock MPPreferencesController MPNavigationController MPResultGridController MPSheetController MPTimelineController videotoolbox-copy; do
   strings "$bin" | grep -Fx "$symbol"
 done
-if strings "$bin" | grep -E 'MP_QA|QA42|QAResponder|qaWinner|qaSaver|MPGC-test|https://test\.invalid/' >/dev/null; then
+for source in mpBalandro mpAlfa; do strings "$bin" | grep -Fx "$source"; done
+if strings "$bin" | grep -E 'MP_QA|QA42|QAResponder|qaWinner|qaSaver|qaPrimed|qaPayload|qaPeerStart|MPGC-test|https://test\.invalid/' >/dev/null; then
   echo 'Unexpected device test harness in release' >&2
   exit 1
 fi

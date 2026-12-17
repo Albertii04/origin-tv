@@ -74,11 +74,16 @@ private struct Episode: View {
 private struct Source: View {
     let parts: [String]
     let selected: Bool
+    // The ranker reads ISO codes next to the Spanish names. VoiceOver only needs the names.
+    private var description: String {
+        parts[1].replacingOccurrences(of: #"(Inglés|Español|Francés|Italiano|Alemán|Japonés|Portugués|Coreano) (ENG|SPA|FRA|ITA|DEU|JPN|POR|KOR)\b"#,
+                                      with: "$1", options: .regularExpression)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(parts[0]).font(.system(size: 26, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
             if !parts[1].isEmpty {
-                Text(parts[1]).font(.system(size: 22)).lineLimit(6).opacity(0.81)
+                Text(description).font(.system(size: 22)).lineLimit(6).opacity(0.81)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,7 +130,7 @@ final class MediaBlock: UIView {
                 case MP_VIEW_CAPTION: PosterCaption(parts: parts, progress: amount)
                 case MP_VIEW_FILTER: GuideFilter(parts: parts, focused: amount != 0)
                 case MP_VIEW_ACTION: MediaAction(parts: parts, hold: amount)
-                case MP_VIEW_CREDIT: Credit(name: parts[0], portrait: image, focused: amount != 0)
+                case MP_VIEW_CREDIT: Credit(name: parts[0].sourceHTML, portrait: image, focused: amount != 0)
                 case MP_VIEW_ARTWORK:
                     if let image { Image(uiImage: image).resizable().opacity(amount) }
                 case MP_VIEW_SUMMARY: HeroSummary(parts: parts, lines: Int(amount))
@@ -154,6 +159,7 @@ final class MediaBlock: UIView {
                             maxWidth: .infinity, maxHeight: .infinity,
                             alignment: parts[1] == "1" ? .center : .leading)
                 case MP_VIEW_SOURCE: Source(parts: parts, selected: amount != 0)
+                case MP_VIEW_SOURCE_HINT: SourceHint(parts: parts)
                 case MP_VIEW_HELP: HelpPage(parts: parts, step: Int(amount))
                 case MP_VIEW_DIAGNOSTIC: DiagnosticStatus(parts: parts, state: Int(amount))
                 default: EmptyView()
@@ -175,6 +181,28 @@ final class MediaBlock: UIView {
             addSubview(view)
             hosted = view
         }
+    }
+}
+
+private struct SourceHint: View {
+    let parts: [String]
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("OK")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                if !parts[1].isEmpty {
+                    Text(parts[1]).font(.system(size: 23, weight: .semibold)).monospacedDigit()
+                }
+                Text(parts[0]).font(.system(size: 21)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.76)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 

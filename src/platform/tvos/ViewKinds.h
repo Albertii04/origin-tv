@@ -32,6 +32,7 @@ enum {
   MP_VIEW_CLOCK,
   MP_VIEW_AMBIENT,
   MP_VIEW_BACKDROP,
+  MP_VIEW_SOURCE_HINT,
 };
 static inline int mp_valid_view(long kind, long fields) {
   switch (kind) {
@@ -44,6 +45,7 @@ static inline int mp_valid_view(long kind, long fields) {
   case MP_VIEW_WATCHED:
     return fields == 6;
   case MP_VIEW_SOURCE:
+  case MP_VIEW_SOURCE_HINT:
     return fields == 2;
   case MP_VIEW_TABS:
     return fields % 5 == 0;

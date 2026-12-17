@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p build
 bash tests/mpgc/navigation.sh
+xcrun swiftc src/platform/tvos/Source*.swift tests/mpgc/sources.swift -o build/mpgc-sources
+build/mpgc-sources
 # SDL2 is also available in the dependency build's include directory via CPATH.
 xcrun clang -std=c11 -D_GNU_SOURCE -DSB_REMOTE_PAD=1 -ffunction-sections -fdata-sections -pthread \
   -Isrc -Ithird_party/cjson -I/opt/homebrew/include -I/usr/local/include tests/mpgc/probes.c \

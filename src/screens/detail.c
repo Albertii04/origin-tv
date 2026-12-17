@@ -1,5 +1,7 @@
 #include "platform/tvos/remote.h"
 #if SB_REMOTE_PAD
+#include "platform/tvos/SourceBridge.h"
+#include "core/stremio.h"
 extern int gfx_in_target(void);
 #endif
 /* The title page: cover art, logo, meta, the facts, the synopsis and the faces, the buttons, seasons and episodes.
@@ -124,6 +126,9 @@ static struct {
   TmdbWait tw;
   int locDone;
   unsigned tgen;
+#if SB_REMOTE_PAD
+  double sourceAt;
+#endif
   int moreWait;
   double moreUntil;
   Timer1 moreIn, pplIn, faceIn;
@@ -1415,6 +1420,9 @@ static void adopt(void) {
     D.locDone = 1;
   }
   render();
+#if SB_REMOTE_PAD
+  D.sourceAt = app_now() + 0.12;
+#endif
 }
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
@@ -1447,6 +1455,9 @@ static void enter(const void *pp) {
   D.gen++;
   D.ver++;
   D.openAt = app_now();
+#if SB_REMOTE_PAD
+  D.sourceAt = D.openAt + 0.55; // Also cover an absent or slow metadata addon.
+#endif
   D.zone = 0;
   D.btnIdx = 0;
   D.nbtn = 0;
@@ -1528,6 +1539,9 @@ static void enter(const void *pp) {
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
 }
 static void leave(void) {
+#if SB_REMOTE_PAD
+  mp_sources_leave();
+#endif
   streams_close(1);
   faces_cancel();
 }
@@ -1798,6 +1812,16 @@ static int key_in(int k) {
   return 1;
 }
 static void tick(float dt) {
+#if SB_REMOTE_PAD
+  // Only an open detail page triggers a warm-up. Never do this from the poster focus or trailer path.
+  if (D.sourceAt > 0 && app_now() >= D.sourceAt) {
+    D.sourceAt = 0;
+    char vid[80];
+    if ((!strcmp(D.p.it.type, "movie") || (!strcmp(D.p.it.type, "series") && D.meta)) &&
+        play_target(vid, sizeof vid))
+      sb_sources_prefetch(D.p.it.type, vid, D.meta);
+  }
+#endif
   if (D.meta && !strcmp(D.p.it.type, "tv") && time(NULL) >= D.liveFactsAt)
     facts_build();
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
@@ -2149,7 +2173,16 @@ static void draw_btns(float lx, int rtl) {
       float end = lb->x.v + (lb->f ? BD + DC.btnW[lb->kind] + 26 : BD) + 28;
       gfx_opacity_push(D.hintA.v);
       gfx_offset_push((rtl ? 1 : -1) * 10 * (1 - D.hintA.v), 0);
-      key_hint(rtl ? lx - end : lx + end, BD / 2, K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
+#if SB_REMOTE_PAD
+      char summary[112] = "";
+      if (!strcmp(D.p.it.type, "movie"))
+        mp_sources_hint(summary, sizeof summary);
+      float room = SB_W - lx - end - 42;
+      if (rtl || room < 380 ||
+          !mp_detail_block(MP_VIEW_SOURCE_HINT, lx + end, 0, room, BD,
+                           (const char *[]){ T(HOLD_STREAMS), summary }, 2, 0, 0))
+#endif
+        key_hint(rtl ? lx - end : lx + end, BD / 2, K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
       gfx_offset_pop();
       gfx_opacity_pop();
     }

@@ -27,6 +27,33 @@ static int check_order(const void *a, const void *b) {
   return (x->s > y->s) - (x->s < y->s);
 }
 
+// A Stremio addon and a native channel can return the same file with different trackers.
+// The ranking is already final here. Keep the highest ranked copy even across later probe batches.
+static void checks_unique(void) {
+  size_t capacity = (size_t)checks.count * 2 + 1;
+  const char **seen = calloc(capacity, sizeof *seen);
+  if (!seen)
+    return;
+  int out = 0;
+  for (int i = 0; i < checks.count; i++) {
+    const char *url = checks.items[i].s->url;
+    if (!strncmp(url, "p2p://", 6)) {
+      size_t n = mp_identity_length(url);
+      size_t pos = url_hash(url) % capacity;
+      while (seen[pos] && (mp_identity_length(seen[pos]) != n || strncasecmp(url, seen[pos], n)))
+        pos = (pos + 1) % capacity;
+      if (seen[pos])
+        continue;
+      seen[pos] = url;
+    }
+    if (out != i)
+      checks.items[out] = checks.items[i];
+    ++out;
+  }
+  checks.count = out;
+  free(seen);
+}
+
 static int checks_start(void) {
   if (!F.n || F.first || F.prefer || !F.ord.n || F.ord.c[0] != BEST_C_LANG)
     return 0;
@@ -48,6 +75,7 @@ static int checks_start(void) {
   curOrd = prev;
   curLangs = langs;
   qsort(checks.items, (size_t)checks.count, sizeof *checks.items, check_order);
+  checks_unique();
   if (!checks.count || strncmp(checks.items[0].s->url, "p2p://", 6)) {
     checks_end(-1);
     return 0;

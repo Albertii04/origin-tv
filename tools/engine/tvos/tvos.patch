@@ -18,3 +18,21 @@
      // Stremio Origin: no UPnP/NAT-PMP port mapping (router churn on home routers seen on the TV)
      settings.set_bool(lt::settings_pack::enable_upnp, false);
      settings.set_bool(lt::settings_pack::enable_natpmp, false);
+@@ -1012,8 +1011,17 @@
+             if (id == requested_id || !handle.is_valid() ||
+                 stream_bridge_->has_stream_for_torrent(id)) {
+                 continue;
+             }
++            // MPGC.TV probes up to four candidates concurrently. The player owns
++            // the ten-second probe window and explicitly removes losing handles.
++            // A second add/prepare must not park a neighbour waiting on metadata.
++            auto* probe = handle.userdata().get<RequestContext>();
++            if (probe && !probe->explicitly_removed &&
++                std::chrono::steady_clock::now() - probe->metadata_started_at <
++                    std::chrono::seconds(11)) {
++                continue;
++            }
+             try {
+                 handle.set_flags(lt::torrent_flags::upload_mode);
+                 handle.set_flags(
+                     lt::torrent_flags::paused,

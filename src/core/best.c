@@ -2149,12 +2149,14 @@ static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
 #if SB_REMOTE_PAD
+  int torrent = !strncmp(u, "p2p://", 6);
   const char *end = u + mp_identity_length(u);
   for (; u != end; u++) {
+    h ^= torrent ? tolower((unsigned char)*u) : (unsigned char)*u;
 #else
   for (; *u; u++) {
-#endif
     h ^= (unsigned char)*u;
+#endif
     h *= 1099511628211ull;
   }
   return h;

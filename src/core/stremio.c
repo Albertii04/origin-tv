@@ -10,6 +10,8 @@
 #include "core/store.h"
 #if SB_REMOTE_PAD
 #include "platform/tvos/AutoPlay.h"
+#include "platform/tvos/SourceBridge.h"
+#include "core/prof.h"
 #endif
 #include "core/json.h"
 #include "core/i18n.h"
@@ -3486,6 +3488,61 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud) {
   return streams_req(type, vid, which, part, done, NULL, ud);
 }
+#if SB_REMOTE_PAD
+// These sources are local to this TV. They never enter the synced Stremio manifest collection.
+static const struct {
+  int bit;
+  const char *name, *setting, *key;
+} localSources[] = {
+  { 1, "Balandro", "mpBalandro", "mpgc:balandro:v1" },
+  { 2, "Alfa", "mpAlfa", "mpgc:alfa:v1" }
+};
+#define LOCAL_SOURCES (sizeof localSources / sizeof localSources[0])
+
+static int local_mask(const char *type, const char *vid) {
+  int mask = 0;
+  for (size_t i = 0; i < LOCAL_SOURCES; ++i)
+    if (strcmp(store_get(localSources[i].setting, "true"), "false"))
+      mask |= localSources[i].bit;
+  return mask && mp_sources_supported(type, vid) ? mask : 0;
+}
+
+static void on_local_sources(const char *json, void *ud) {
+  StreamPart *p = ud;
+  if (!p->req->cancelled) {
+    cJSON *arr = cJSON_Parse(json);
+    if (cJSON_IsArray(arr))
+      streams_answer(p, arr);
+    cJSON_Delete(arr);
+  }
+  stream_part_done(p);
+}
+
+static void local_load(const char *type, const char *vid, const cJSON *m, int mask, int provider, StreamPart *p) {
+  if (!m) {
+    char id[64];
+    snprintf(id, sizeof id, "%.*s", (int)strcspn(vid, ":"), vid);
+    m = sb_meta_cached(type, id);
+  }
+  double n = js_numstr(m, "moviedb_id", js_numstr(m, "tmdb_id", 0));
+  const char *year = js_str(m, "year", js_str(m, "releaseInfo", ""));
+  char buf[12];
+  double y = js_num(m, "year", 0);
+  if (y >= 1800 && y <= 2099) {
+    snprintf(buf, sizeof buf, "%d", (int)y);
+    year = buf;
+  }
+  const char *es = !strncmp(i18n_lang(), "es", 2) ? js_str(m, "locName", "") : "";
+  mp_sources_load(str_hash(sb_user_id()), prof_current(), mask, type, vid, js_str(m, "name", ""), es,
+                  year, n >= 1 && n <= 999999999 ? (int)n : 0, provider, p ? on_local_sources : NULL, p);
+}
+
+void sb_sources_prefetch(const char *type, const char *vid, const cJSON *meta) {
+  int mask = local_mask(type, vid);
+  if (mask && !video_streams(type, vid))
+    local_load(type, vid, meta, mask, 0, NULL);
+}
+#endif
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max) {
   if (video_streams(type, vid)) {
     if (out && max > 0) {
@@ -3513,6 +3570,18 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
       }
       n++;
     }
+#if SB_REMOTE_PAD
+  int mask = local_mask(type, vid);
+  for (size_t i = 0; i < LOCAL_SOURCES && n < max && n < ADDONS_MAX; ++i) {
+    if (!(mask & localSources[i].bit))
+      continue;
+    if (out) {
+      copy_str(out[n].name, sizeof out[n].name, localSources[i].name);
+      out[n].key = str_hash(localSources[i].key);
+    }
+    ++n;
+  }
+#endif
   return n;
 }
 /* only >= 0: that one of the addons serving the video (in the user's order), alone */
@@ -3529,6 +3598,9 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   r->bg = bgReq;
   bgReq = 0;
   const cJSON *own = video_streams(type, vid);
+#if SB_REMOTE_PAD
+  int mask = own || r->bg ? 0 : local_mask(type, vid);
+#endif
   if (own && only > 0)
     own = NULL, a = NULL; /* (its own list is the one group) */
   if (own) {
@@ -3586,6 +3658,24 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
       }
       r->ids[r->nids++] = id;
     }
+#if SB_REMOTE_PAD
+  for (size_t i = 0; i < LOCAL_SOURCES && idx < ADDONS_MAX; ++i) {
+    if (!(mask & localSources[i].bit))
+      continue;
+    int current = idx++;
+    if (only >= 0 && current != only)
+      continue;
+    StreamPart *p = calloc(1, sizeof *p);
+    if (!p)
+      continue;
+    p->req = r;
+    p->idx = current;
+    p->addonKey = str_hash(localSources[i].key);
+    copy_str(p->name, sizeof p->name, localSources[i].name);
+    ++r->pending;
+    local_load(type, vid, NULL, mask, localSources[i].bit, p);
+  }
+#endif
   r->count = r->pending;
   if (!r->pending) {
     done(0, ud);
@@ -3614,6 +3704,12 @@ static int resume_valid(const cJSON *s) {
   if (!acct || strcmp(acct, sb_user_id()))
     return 0;
   const char *an = js_str(s, "addon", "");
+#if SB_REMOTE_PAD
+  unsigned long long key = strtoull(js_str(s, "addonKey", ""), NULL, 16);
+  for (size_t i = 0; i < LOCAL_SOURCES; ++i)
+    if (key == str_hash(localSources[i].key))
+      return !strcmp(an, localSources[i].name) && strcmp(store_get(localSources[i].setting, "true"), "false");
+#endif
   cJSON *a = sb_addons();
   const cJSON *ad;
   if (!a || !an[0])

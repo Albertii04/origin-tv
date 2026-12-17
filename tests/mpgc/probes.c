@@ -44,12 +44,17 @@ static void begin(void) {
   strcpy(F.vid, "title");
   for (int i = 1; i <= 8; ++i)
     offer_title(i, i <= 4 ? 1080 : 720);
-  on_done(8, (void *)(uintptr_t)1);
+  offer_title(1, 720); // Another channel lists the same file below the first four probes.
+  on_done(9, (void *)(uintptr_t)1);
   now = .1;
   tick();
   assert(opened == 4 && live == 4);
+  assert(checks.count == 8);
 }
 int main(void) {
+  assert(url_hash("p2p://ABcd/2?tr=a") == url_hash("p2p://abcd/2?tr=b"));
+  assert(url_hash("p2p://abcd/1") != url_hash("p2p://abcd/2"));
+  assert(url_hash("https://example.invalid/ABC") != url_hash("https://example.invalid/abc"));
   begin();
   outcome[1] = MP_BAD_AUDIO;
   outcome[2] = outcome[3] = MP_UNAVAILABLE;
