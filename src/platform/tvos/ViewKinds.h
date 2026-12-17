@@ -70,7 +70,7 @@ static inline int mp_valid_view(long kind, long fields) {
   case MP_VIEW_PLAYBACK_OPTION:
     return fields == 5;
   case MP_VIEW_PROGRAM:
-    return fields == 10;
+    return fields == 15;
   case MP_VIEW_PROFILE:
     return fields == 4;
   case MP_VIEW_NOTICE:

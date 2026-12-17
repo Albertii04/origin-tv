@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
     assert([a[4][@"discipline"] isEqual:@"Fútbol"] && ![a[4][@"live"] boolValue]);
     assert([[g eventsAt:[now dateByAddingTimeInterval:172800]][0][@"live"] boolValue]);
     NSString *sportXML = @"<tv><programme channel='2' start='19700101000000 +0000' stop='19700101010000 +0000'>"
-      @"<title>Fórmula 1</title></programme>"
+      @"<title>Fórmula 1 · Carrera en directo</title></programme>"
       @"<programme channel='1' start='19700101000000 +0000' stop='19700101010000 +0000'>"
       @"<title>Especial sin categoría</title></programme>"
       @"<programme channel='2' start='19700101010000 +0000' stop='19700101020000 +0000'>"
@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
     g.channels = @[c[0], @{@"id":@"2", @"name":@"Dos", @"group":@"Generalistas"},
                    @{@"id":@"3", @"name":@"Tres", @"group":@"Deportivos"}];
     NSArray *sports = MPGCSportsRows([g eventsAt:now], g.channels, @[], now);
-    assert([sports[0][@"items"] count] == 2 && [sports[0][@"items"][1][@"discipline"] isEqual:@"Motor"]);
+    assert([sports[0][@"items"] count] == 1 && [sports[0][@"items"][0][@"discipline"] isEqual:@"Motor"]);
     assert([sports[1][@"items"] count] == 2 && [sports[1][@"items"][0][@"next"] isEqual:@"Especial sin categoría"]);
     assert([sports[1][@"items"][1][@"next"] isEqual:@"Ver canal"]);
     assert([sports[2][@"items"][0][@"name"] containsString:@"Balón de Oro"]);
@@ -66,6 +66,34 @@ int main(int argc, char **argv) {
     sports = MPGCSportsRows(@[], @[], @[cupGame, liga], [now dateByAddingTimeInterval:150 * 60]);
     assert(sports.count == 1 && [sports[0][@"items"] count] == 1 && [sports[0][@"items"][0][@"started"] boolValue]);
     assert(!MPGCSportsRows(@[], @[], @[cupGame], [now dateByAddingTimeInterval:181 * 60]).count);
+    assert(![sports.firstObject[@"name"] isEqual:@"Ahora en deportes"]);
+    NSString *score = @"{\"events\":[{\"date\":\"1970-01-01T00:00Z\",\"status\":{\"type\":{\"state\":\"in\",\"name\":\"STATUS_IN_PROGRESS\"}},"
+      @"\"competitions\":[{\"competitors\":[{\"homeAway\":\"home\",\"team\":{\"displayName\":\"Norte\"}},"
+      @"{\"homeAway\":\"away\",\"team\":{\"displayName\":\"Sur\"}}]}]}]}";
+    NSDictionary *game = @{@"start":now, @"name":@"Norte – Sur", @"fixture":@"LaLiga"};
+    for (NSString *state in @[@"IN_PROGRESS", @"HALFTIME", @"DELAYED", @"SUSPENDED"]) {
+      NSArray *scores = MPGCScoreboard([[score stringByReplacingOccurrencesOfString:@"IN_PROGRESS" withString:state] dataUsingEncoding:4], @"teams");
+      assert(scores.count == 1);
+      NSArray *verified = MPGCVerifiedGames(@[game], scores);
+      sports = MPGCSportsRows(@[], @[], verified, now);
+      assert([sports.firstObject[@"name"] isEqual:@"Ahora en deportes"] == [state isEqual:@"IN_PROGRESS"]);
+    }
+    NSArray *activeScores = MPGCScoreboard([score dataUsingEncoding:4], @"teams");
+    NSDictionary *other = @{@"start":now, @"name":@"Norte – Sur", @"fixture":@"Premier League", @"station":@"DAZN 2"};
+    NSDictionary *station = @{@"name":@"DAZN 2", @"id":@"d2"};
+    assert(MPGCExtraGames(@[other], activeScores, @[], @[station]).firstObject[@"tune"] == station);
+    assert(!MPGCExtraGames(@[other], activeScores, @[], @[@{@"name":@"DAZN 1"}]).count);
+    assert(!MPGCExtraGames(@[other], activeScores, @[game], @[station]).count);
+    assert(!MPGCExtraGames(@[other], @[], @[], @[station]).count);
+    NSString *raceData = @"{\"events\":[{\"date\":\"1970-01-01T00:00Z\",\"name\":\"Grand Prix\",\"competitions\":["
+      @"{\"status\":{\"type\":{\"state\":\"in\"}},\"type\":{\"abbreviation\":\"Race\"}}]}]}";
+    assert(MPGCScoreboard([raceData dataUsingEncoding:4], @"f1").count == 1);
+    assert(!MPGCScoreboard([[raceData stringByReplacingOccurrencesOfString:@"Race" withString:@"FP1"] dataUsingEncoding:4], @"f1").count);
+    NSDictionary *rerun = @{@"start":now, @"live":@YES, @"sport":@YES, @"name":@"Final en directo · Repetición", @"id":@"tv"};
+    assert(!MPGCSportsRows(@[rerun], @[], @[], now).count);
+    NSDictionary *race = @{@"race":@"Grand Prix", @"active":@YES};
+    NSArray *races = MPGCLiveBroadcasts(@[], @[@{@"id":@"f1", @"name":@"DAZN F1", @"sport":@YES}], @[race], now);
+    assert([MPGCSportsHighlights(MPGCSportsRows(races, @[], @[], now)).firstObject[@"station"] isEqual:@"DAZN F1"]);
     NSString *fixturesJSON = @"{\"matches\":[{\"league\":\"Spain La Liga\",\"sport\":\"Football\","
       @"\"team1\":\"Norte\",\"team2\":\"Sur\",\"startTimestamp\":3600000,"
       @"\"channels\":[{\"language\":\"ES\",\"links\":[\"https://test.invalid/player\"]}]},"

@@ -187,7 +187,10 @@ static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUIn
           : [NSString stringWithFormat:@"Quedan %ld min", (long)MAX(0, ceil([it[@"end"] timeIntervalSinceNow] / 60))];
   return @[
     hero ? @"1" : @"0", (it[@"fixture"] && ![it[@"started"] boolValue]) || [it[@"start"] timeIntervalSinceNow] > 0 ? @"2" : (it[@"sources"] || it[@"aceIDs"] || it[@"fixture"]) ? @"1" : @"0", [it[@"sport"] boolValue] ? @"1" : @"0", @(progress).stringValue,
-    heading, it[@"name"] ?: @"", detail, remaining, @(index).stringValue, @(total).stringValue
+    heading, it[@"name"] ?: @"", detail, remaining, @(index).stringValue, @(total).stringValue,
+    it[@"fixture"] ?: @"", it[@"homeBadge"] ?: @"", it[@"awayBadge"] ?: @"",
+    it[@"key"] ?: ((!it[@"start"] && [it[@"group"] isEqual:@"Deportivos"]) ? it[@"id"] : @""),
+    [it[@"confirmed"] boolValue] ? @"1" : @"0"
   ];
 }
 static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL hero) {
@@ -602,6 +605,8 @@ static void tickAce(void) {
   NSMutableDictionary *_cache;
   MPGCGuide *_guide;
   NSDate *_guideTime, *_fixturesTime;
+  NSArray *_scores, *_otherFootball, *_basketball;
+  NSDate *_listingsTime;
   NSArray *_operators;
   NSDate *_operatorsTime;
   BOOL _loadingOperators;
@@ -734,7 +739,7 @@ static void fillItem(NSDictionary *it, Item *out) {
 #endif
 }
 - (void)fixtures:(BOOL)force {
-  if (_loadingFixtures || (!force && [_fixturesTime timeIntervalSinceNow] < 0 && [_fixturesTime timeIntervalSinceNow] > -600))
+  if (_loadingFixtures || (!force && [_fixturesTime timeIntervalSinceNow] < 0 && [_fixturesTime timeIntervalSinceNow] > -75))
     return;
   _loadingFixtures = YES;
   NSDateFormatter *utc = [NSDateFormatter new];
@@ -744,21 +749,35 @@ static void fillItem(NSDictionary *it, Item *out) {
   NSString *url = [NSString stringWithFormat:@"https://match.uefa.com/v5/matches?competitionId=1&fromDate=%@&toDate=%@&limit=100&offset=0",
       [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-10800]],
       [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:45 * 86400]]];
-  __block int remaining = 3;
+  NSMutableArray *scores = [NSMutableArray array];
   void (^finish)(void) = ^{
+    self->_scores = scores;
     self->_fixturesTime = [NSDate date];
     self->_loadingFixtures = NO;
     if ([self->_kind isEqual:@"Deportes"] || !self->_kind)
       [self rebuild];
   };
   NSArray *urls = @[@"https://www.laliga.com/iframes/external-consumer-broadcast", url,
-                    @"https://www.futbolenlatv.es/competicion/copa-del-rey"];
-  for (int i = 0; i < 3; i++) {
+                    @"https://www.futbolenlatv.es/competicion/copa-del-rey",
+                    @"https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=300",
+                    @"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+                    @"https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard",
+                    @"https://site.api.espn.com/apis/site/v2/sports/soccer/esp.copa_del_rey/scoreboard"];
+  if (!_listingsTime || [_listingsTime timeIntervalSinceNow] < -1800) {
+    _listingsTime = NSDate.date;
+    urls = [urls arrayByAddingObjectsFromArray:@[@"https://www.futbolenlatv.es/", @"https://www.futbolenlatv.es/deporte/baloncesto"]];
+  }
+  __block NSUInteger remaining = urls.count;
+  for (int i = 0; i < urls.count; i++) {
     download([NSURL URLWithString:urls[i]], 6, ^(NSData *data) {
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSArray *items = i == 2 ? MPGCCopa(data) : MPGCFixtures(data, i);
+        NSArray *items = i >= 7 ? MPGCStationGuide(data, i == 7 ? @"Fútbol" : @"Baloncesto") :
+                         i >= 3 ? MPGCScoreboard(data, i == 5 ? @"f1" : @"teams") : i == 2 ? MPGCCopa(data) : MPGCFixtures(data, i);
         dispatch_async(dispatch_get_main_queue(), ^{
-          if (i == 2) {
+          if (i == 7) self->_otherFootball = items;
+          else if (i == 8) self->_basketball = items;
+          else if (i >= 3) [scores addObjectsFromArray:items];
+          else if (i == 2) {
             if (data.length || !self->_copa) self->_copa = items;
           } else if (i) self->_uefa = items;
           else self->_liga = items;
@@ -869,7 +888,13 @@ static void fillItem(NSDictionary *it, Item *out) {
     NSArray *sportsRows = nil;
     if (sports || !_kind) {
       NSArray *domestic = [(_liga ?: @[]) arrayByAddingObjectsFromArray:_copa ?: @[]];
-      sportsRows = MPGCSportsRows(_events, _guide.channels, MPGCUpcoming(domestic, _uefa, _sportHD, now), now);
+      NSArray *scores = [_fixturesTime timeIntervalSinceNow] < -150 ? @[] : _scores;
+      NSArray *games = MPGCVerifiedGames(MPGCUpcoming(domestic, _uefa, _sportHD, now), scores);
+      NSArray *listings = [(_otherFootball ?: @[]) arrayByAddingObjectsFromArray:_basketball ?: @[]];
+      NSArray *stations = [(_guide.channels ?: @[]) arrayByAddingObjectsFromArray:_operators ?: @[]];
+      games = [games arrayByAddingObjectsFromArray:MPGCExtraGames(listings, scores, games, stations)];
+      NSArray *broadcasts = MPGCLiveBroadcasts(_events, _operators, scores, now);
+      sportsRows = MPGCSportsRows(broadcasts, _guide.channels, games, now);
     }
     NSMutableArray *picks = [NSMutableArray array];
     void (^operators)(void) = ^{
@@ -886,9 +911,7 @@ static void fillItem(NSDictionary *it, Item *out) {
       operators();
       for (NSDictionary *row in sportsRows)
         if (![row[@"name"] isEqual:@"Ahora en deportes"]) [rows addObject:row];
-      for (NSDictionary *row in sportsRows)
-        if (![row[@"name"] isEqual:@"Canales deportivos"])
-          [picks addObjectsFromArray:row[@"items"]];
+      [picks addObjectsFromArray:MPGCSportsHighlights(sportsRows)];
       if (!picks.count && rows.count) [picks addObjectsFromArray:rows.firstObject[@"items"]];
     } else if (![_kind isEqual:@"Mis canales"]) {
       NSMutableArray *live = [NSMutableArray array], *later = [NSMutableArray array], *channels = [NSMutableArray array];
@@ -899,8 +922,10 @@ static void fillItem(NSDictionary *it, Item *out) {
       for (NSDictionary *ch in _guide.channels)
         if (!_genre || [ch[@"group"] isEqual:_genre]) [channels addObject:ch];
       [later sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
-      for (NSDictionary *e in live)
-        if ([e[@"poster"] length]) [picks addObject:e];
+      if (!channelsOnly) [picks addObjectsFromArray:MPGCSportsHighlights(sportsRows)];
+      if (!picks.count)
+        for (NSDictionary *e in live)
+          if ([e[@"poster"] length]) [picks addObject:e];
       if (!picks.count) [picks addObjectsFromArray:live.count ? live : channels];
       if (!channelsOnly) {
         add(@"Ahora en directo", @"tv", live);
@@ -1128,9 +1153,13 @@ static void fillItem(NSDictionary *it, Item *out) {
     return;
   }
 #endif
+  if (entry[@"tune"]) {
+    [self play:entry[@"tune"]];
+    return;
+  }
   if (entry[@"fixture"]) {
     NSTimeInterval until = [entry[@"start"] timeIntervalSinceNow];
-    BOOL window = until <= 300 && until >= -MPGCFixtureDuration(entry);
+    BOOL window = [entry[@"confirmed"] boolValue] || (until <= 300 && until >= -MPGCFixtureDuration(entry));
     if (window && [entry[@"broadcastID"] length]) {
       for (NSDictionary *ch in _guide.channels)
         if ([ch[@"id"] isEqual:entry[@"broadcastID"]]) {

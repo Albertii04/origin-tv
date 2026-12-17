@@ -68,6 +68,7 @@ static NSString *discipline(NSString *title, NSString *category) {
   NSString *_channel;
   NSDate *_start, *_stop;
   NSMutableString *_title, *_desc, *_category, *_inside;
+  BOOL _liveFlag;
   NSString *_poster;
 }
 + (NSArray *)channelsFromM3U:(NSString *)list {
@@ -135,7 +136,9 @@ static NSString *discipline(NSString *title, NSString *category) {
     _stop = [_clock dateFromString:attrs[@"stop"] ?: @""];
     _title = _desc = _category = _inside = nil;
     _poster = nil;
+    _liveFlag = NO;
   }
+  if ([el isEqual:@"live"]) _liveFlag = YES;
   if ([el isEqual:@"title"] && _channel.length && !_title) {
     _inside = _title = [NSMutableString string];
   } else if (_channel.length && [el isEqual:@"desc"] && !_desc) {
@@ -179,6 +182,7 @@ static NSString *discipline(NSString *title, NSString *category) {
       self.schedule[_channel] = [NSMutableArray array];
     [self.schedule[_channel] addObject:@{
       @"discipline" : kind,
+      @"liveFlag":@(_liveFlag),
       @"category" : clean(_category).uppercaseString ?: @"",
       @"extra" : @(extra),
       @"start" : _start,
@@ -287,7 +291,13 @@ NSArray *MPGCFixtures(NSData *data, int provider) {
       continue;
     league = uefa ? @"Champions" : @"LaLiga";
     NSString *title = [NSString stringWithFormat:@"%@ – %@", home, away];
-    [out addObject:@{@"id":[league stringByAppendingString:title], @"name":title, @"start":kick,
+    NSString *(^shield)(NSString *) = ^NSString *(NSString *side) {
+      NSDictionary *team = objectMap(m[[side stringByAppendingString:uefa ? @"Team" : @"_team"]]);
+      return str(uefa ? team[@"bigLogoUrl"] : objectMap(team[@"shield"])[@"url"]);
+    };
+    BOOL active = [@[@"LIVE", @"IN_PLAY", @"PLAYING", @"INPLAY"] containsObject:str(m[@"status"]).uppercaseString];
+    [out addObject:@{@"homeBadge":shield(@"home"), @"awayBadge":shield(@"away"), @"confirmed":@(active),
+                     @"id":[league stringByAppendingString:title], @"name":title, @"start":kick,
                      @"type":@"tv", @"fixture":league, @"station":station, @"sport":@YES,
                      @"description":@"Solo horario. No hay señal en castellano verificada en MPGC.TV."}];
     if (out.count == 150)
@@ -298,7 +308,9 @@ NSArray *MPGCFixtures(NSData *data, int provider) {
 
 // Copa del Rey uses the Spanish broadcaster guide for both the draw and channel
 // numbers. Require two actual clubs so the televised draw is not a match.
-NSArray *MPGCCopa(NSData *data) {
+NSArray *MPGCCopa(NSData *data) { return MPGCStationGuide(data, @"Copa del Rey"); }
+
+NSArray *MPGCStationGuide(NSData *data, NSString *kind) {
   if (!data.length || data.length > 3000000)
     return @[];
   NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -312,8 +324,11 @@ NSArray *MPGCCopa(NSData *data) {
   NSRegularExpression *date = regex(@"[0-9]{2}/[0-9]{2}/[0-9]{4}");
   NSRegularExpression *hour = regex(@"class=\"hora[^\"]*\">\\s*([0-9]{2}:[0-9]{2})\\s*<");
   NSRegularExpression *clubs = regex(@"<span title=\"([^\"]+)\"");
+  NSRegularExpression *badges = regex(@"<img src=\"(https://static[.]futbolenlatv[.]com/img/32/[^\"]+)\"");
   NSRegularExpression *stations = regex(@"<li [^>]*title=\"([^\"<>]+)\"");
   NSString *day = nil;
+  NSString *competition = kind;
+  NSRegularExpression *league = regex(@"(?:<label|<img [^>]*) title=\"([^\"]+)\"");
   NSMutableArray *out = [NSMutableArray array];
   for (NSString *block in [html componentsSeparatedByString:@"<tr"]) {
     NSString *row = [block componentsSeparatedByString:@"</tr>"].firstObject;
@@ -322,6 +337,10 @@ NSArray *MPGCCopa(NSData *data) {
       NSTextCheckingResult *d = [date firstMatchInString:row options:0 range:range];
       day = d ? [row substringWithRange:d.range] : nil;
       continue;
+    }
+    if ([kind isEqual:@"Fútbol"] && [row containsString:@"cabeceraCompericion"]) {
+      NSTextCheckingResult *l = [league firstMatchInString:row options:0 range:range];
+      competition = l ? [row substringWithRange:[l rangeAtIndex:1]] : kind;
     }
     if (!day || ![row containsString:@"class=\"local\""] || ![row containsString:@"class=\"visitante\""])
       continue;
@@ -343,10 +362,18 @@ NSArray *MPGCCopa(NSData *data) {
       if (![label containsString:@"LaLiga TV"] && label.length <= 60)
         [labels addObject:label];
     }
+    if ([kind isEqual:@"Baloncesto"]) {
+      NSTextCheckingResult *l = [league firstMatchInString:row options:0 range:range];
+      competition = l ? [row substringWithRange:[l rangeAtIndex:1]] : kind;
+    }
     NSString *title = [NSString stringWithFormat:@"%@ – %@", home, away];
     NSString *round = names.count > 2 ? [row substringWithRange:[names[0] rangeAtIndex:1]] : @"";
-    [out addObject:@{@"id":[NSString stringWithFormat:@"copa-%@-%@",day,title], @"name":title,
-        @"start":kick, @"fixture":@"Copa del Rey", @"type":@"tv", @"sport":@YES,
+    NSString *teams = [row substringFromIndex:[row rangeOfString:@"class=\"local\""].location];
+    NSArray *images = [badges matchesInString:teams options:0 range:NSMakeRange(0, teams.length)];
+    [out addObject:@{@"homeBadge":images.count >= 2 ? [teams substringWithRange:[images[0] rangeAtIndex:1]] : @"",
+        @"awayBadge":images.count >= 2 ? [teams substringWithRange:[images[1] rangeAtIndex:1]] : @"",
+        @"id":[NSString stringWithFormat:@"%@-%@-%@",kind,day,title], @"name":title,
+        @"start":kick, @"fixture":competition, @"type":@"tv", @"sport":@YES,
         @"station":labels.count ? [labels.array componentsJoinedByString:@" · "] : @"Canal por confirmar",
         @"description":round, @"broadcastID":direct ?: @""}];
     if (out.count >= 128)
@@ -705,6 +732,141 @@ NSTimeInterval MPGCFixtureDuration(NSDictionary *game) {
   return ([game[@"fixture"] isEqual:@"Copa del Rey"] ? 180 : 135) * 60;
 }
 
+// A clock or an open channel alone never proves that play has started.
+NSArray *MPGCScoreboard(NSData *data, NSString *sport) {
+  if (!data.length || data.length > 7000000) return @[];
+  NSDictionary *root = objectMap([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]);
+  NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+  NSMutableArray *out = [NSMutableArray array];
+  for (id event in objectList(root[@"events"])) {
+    NSDictionary *game = objectMap(event);
+    NSDictionary *status = objectMap(objectMap(game[@"status"])[@"type"]);
+    NSString *stamp = str(game[@"date"]);
+    if (stamp.length == 17 && [stamp hasSuffix:@"Z"]) stamp = [[stamp substringToIndex:16] stringByAppendingString:@":00Z"];
+    NSDate *start = [iso dateFromString:stamp];
+    if (!start) continue;
+    BOOL active = [status[@"state"] isEqual:@"in"] && ![status[@"completed"] isEqual:@YES] &&
+      [str(status[@"name"]) rangeOfString:@"DELAY|POSTPON|SUSPEND|HALFTIME|BREAK|CANCEL" options:NSRegularExpressionSearch].location == NSNotFound;
+    if ([sport isEqual:@"f1"]) {
+      // The event covers the whole weekend. Only count an active race session.
+      for (id raw in objectList(game[@"competitions"])) {
+        NSDictionary *session = objectMap(raw);
+        if ([objectMap(objectMap(session[@"status"])[@"type"])[@"state"] isEqual:@"in"] &&
+            [objectMap(session[@"type"])[@"abbreviation"] isEqual:@"Race"])
+          [out addObject:@{@"race":str(game[@"name"]), @"active":@YES}];
+      }
+      continue;
+    }
+    NSMutableDictionary *item = [@{@"start":start, @"active":@(active), @"state":str(status[@"state"])} mutableCopy];
+    for (id raw in objectList(objectMap(objectList(game[@"competitions"]).firstObject)[@"competitors"])) {
+      NSDictionary *competitor = objectMap(raw), *team = objectMap(competitor[@"team"]);
+      NSString *side = str(competitor[@"homeAway"]);
+      if (![@[@"home", @"away"] containsObject:side]) continue;
+      item[side] = str(team[@"displayName"]);
+      NSString *url = str(team[@"logo"]);
+      if ([url hasPrefix:@"https://a.espncdn.com/"]) item[[side stringByAppendingString:@"Badge"]] = url;
+    }
+    if ([item[@"home"] length] && [item[@"away"] length]) [out addObject:item];
+  }
+  return out;
+}
+
+NSArray *MPGCVerifiedGames(NSArray *schedule, NSArray *scores) {
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSDictionary *game in schedule) {
+    NSArray *names = [game[@"name"] componentsSeparatedByString:@" – "];
+    NSMutableDictionary *entry = [game mutableCopy];
+    for (NSDictionary *score in scores) {
+      if (names.count != 2 || !score[@"start"] || fabs([game[@"start"] timeIntervalSinceDate:score[@"start"]]) > 900 ||
+          !sameClub(names[0], score[@"home"]) || !sameClub(names[1], score[@"away"])) continue;
+      entry[@"confirmed"] = score[@"active"];
+      if ([score[@"state"] isEqual:@"post"]) entry[@"finished"] = @YES;
+      for (NSString *key in @[@"homeBadge", @"awayBadge"])
+        if (score[key]) entry[key] = score[key];
+      break;
+    }
+    if (!entry[@"finished"]) [out addObject:entry];
+  }
+  return out;
+}
+
+static BOOL competitive(NSDictionary *e) {
+  if ([e[@"extra"] boolValue] || ![e[@"sport"] boolValue]) return NO;
+  NSString *title = [NSString stringWithFormat:@"%@ %@",e[@"name"],e[@"description"] ?: @""];
+  if ([title rangeOfString:@"resumen|repetici[oó]n|diferido|redifusi[oó]n|replay|highlights|previa|tertulia|magazine|documental|entrevista|informativo|postpartido|sorteo|gala|rueda de prensa|conexi[oó]n en directo" options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound) return NO;
+  BOOL live = [e[@"liveFlag"] boolValue] || [title rangeOfString:@"en directo|en viu|en vivo|^directo[: ]|\\(directo\\)|\\(live\\)" options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound;
+  return live && [title rangeOfString:@" - | – | vs[.]? |partido|final|jornada|carrera|gran premio|etapa|prueba|campeonato|torneo|combate|clasificaci[oó]n|semifinal|play.off|liga|grand prix|marat[oó]n" options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+// A fixture in another league needs both a live score and a specific local broadcaster.
+// Never map a generic subscription or a league name to a guessed channel.
+NSArray *MPGCExtraGames(NSArray *listings, NSArray *scores, NSArray *known, NSArray *stations) {
+  NSMutableArray *out = [NSMutableArray array];
+  NSMutableSet *seen = [NSMutableSet setWithArray:[known valueForKey:@"name"]];
+  for (NSDictionary *game in MPGCVerifiedGames(listings, scores)) {
+    if (![game[@"confirmed"] boolValue] || [seen containsObject:game[@"name"]] ||
+        [@[@"Copa del Rey", @"LaLiga", @"LaLiga EA Sports", @"Champions League"] containsObject:game[@"fixture"]]) continue;
+    NSArray *labels = [game[@"station"] componentsSeparatedByString:@" · "];
+    for (NSDictionary *channel in stations) {
+      BOOL match = [channel[@"id"] isEqual:game[@"broadcastID"]];
+      for (NSString *label in labels) {
+        if ([label isEqual:@"DAZN"] || [label isEqual:@"Movistar+"]) continue;
+        if ([label caseInsensitiveCompare:channel[@"name"]] == NSOrderedSame) match = YES;
+      }
+      if (!match) continue;
+      NSMutableDictionary *item = [game mutableCopy];
+      item[@"tune"] = channel;
+      item[@"station"] = channel[@"name"];
+      [seen addObject:game[@"name"]];
+      [out addObject:item];
+      break;
+    }
+  }
+  return out;
+}
+
+NSArray *MPGCLiveBroadcasts(NSArray *events, NSArray *operators, NSArray *scores, NSDate *now) {
+  NSMutableArray *out = [NSMutableArray arrayWithArray:events ?: @[]];
+  for (NSDictionary *score in scores) {
+    if (![score[@"active"] boolValue]) continue;
+    if (score[@"race"]) {
+      for (NSDictionary *op in operators) {
+        if (![op[@"name"] isEqual:@"DAZN F1"]) continue;
+        NSMutableDictionary *race = [op mutableCopy];
+        [race removeObjectForKey:@"key"];
+        [race addEntriesFromDictionary:@{@"name":score[@"race"], @"station":op[@"name"], @"start":now,
+          @"live":@YES, @"confirmed":@YES, @"discipline":@"Motor", @"description":@"Fórmula 1"}];
+        [out addObject:race];
+        break;
+      }
+      continue;
+    }
+    for (NSUInteger i = 0; i < events.count; ++i) {
+      NSDictionary *e = events[i];
+      if (![e[@"live"] boolValue] || ![e[@"sport"] boolValue] || [e[@"extra"] boolValue] ||
+          fabs([e[@"start"] timeIntervalSinceDate:score[@"start"]]) > 1200) continue;
+      NSString *name = [e[@"name"] componentsSeparatedByString:@" · "].firstObject;
+      if ([name rangeOfString:@"replay|diferido|resumen|repetici" options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound) continue;
+      NSArray *teams = [[name stringByReplacingOccurrencesOfString:@" – " withString:@" - "] componentsSeparatedByString:@" - "];
+      if (teams.count != 2 || !sameClub(teams[0], score[@"home"]) || !sameClub(teams[1], score[@"away"])) continue;
+      NSMutableDictionary *item = [e mutableCopy];
+      item[@"confirmed"] = @YES;
+      out[i] = item;
+    }
+  }
+  return out;
+}
+
+NSArray *MPGCSportsHighlights(NSArray *rows) {
+  NSMutableArray *next = [NSMutableArray array];
+  for (NSDictionary *row in rows) {
+    if ([row[@"name"] isEqual:@"Ahora en deportes"]) return row[@"items"];
+    for (NSDictionary *it in row[@"items"])
+      if (it[@"fixture"] && !it[@"started"]) [next addObject:it];
+  }
+  return [next sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
+}
+
 // A kickoff is an estimate. Only XMLTV can tell us what a channel currently lists.
 NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, NSDate *now) {
   NSMutableArray *rows = [NSMutableArray array];
@@ -714,13 +876,14 @@ NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, N
   };
   NSMutableArray *on = [NSMutableArray array], *soon = [NSMutableArray array], *stations = [NSMutableArray array];
   NSMutableDictionary *current = [NSMutableDictionary dictionary], *groups = [NSMutableDictionary dictionary];
+  NSMutableArray *pending = [NSMutableArray array];
   for (NSDictionary *game in schedule) {
     NSTimeInterval dt = [game[@"start"] timeIntervalSinceDate:now];
-    if (dt < -MPGCFixtureDuration(game)) continue;
-    if (dt <= 0) {
+    if (dt < -MPGCFixtureDuration(game) && ![game[@"confirmed"] boolValue]) continue;
+    if (dt <= 0 || [game[@"confirmed"] boolValue]) {
       NSMutableDictionary *item = [game mutableCopy];
       item[@"started"] = @YES;
-      [on addObject:item];
+      [([game[@"confirmed"] boolValue] ? on : pending) addObject:item];
     } else {
       NSString *league = game[@"fixture"];
       if (!groups[league]) groups[league] = [NSMutableArray array];
@@ -733,7 +896,11 @@ NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, N
     if ([e[@"live"] boolValue]) current[e[@"id"]] = e[@"name"];
     if ([@[@"FILM", @"SERIES"] containsObject:e[@"category"] ?: @""]) continue;
     if ([e[@"live"] boolValue]) {
-      [on addObject:e];
+      if (competitive(e) || [e[@"confirmed"] boolValue]) {
+        NSMutableDictionary *direct = [e mutableCopy];
+        direct[@"confirmed"] = @YES;
+        [on addObject:direct];
+      }
     } else {
       [soon addObject:e];
     }
@@ -746,7 +913,17 @@ NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, N
     [stations addObject:tile];
   }
   [soon sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
+  [on sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+    NSInteger (^rank)(NSDictionary *) = ^NSInteger(NSDictionary *e) {
+      if ([e[@"fixture"] isEqual:@"Champions"]) return 0;
+      if (e[@"fixture"] || [e[@"discipline"] isEqual:@"Motor"]) return 1;
+      if ([e[@"discipline"] isEqual:@"Fútbol"] || [e[@"discipline"] isEqual:@"Baloncesto"]) return 2;
+      return 3;
+    };
+    return [@(rank(a)) compare:@(rank(b))];
+  }];
   add(@"Ahora en deportes", on);
+  add(@"En horario de juego · Sin confirmar", pending);
   add(@"Canales deportivos", stations);
   // The full guide remains searchable in the discipline and competition rows.
   add(@"Próximas emisiones", [soon subarrayWithRange:NSMakeRange(0, MIN(24, soon.count))]);

@@ -14,7 +14,7 @@ int main(void) {
   assert(mp_valid_view(MP_VIEW_LINK, 4));
   assert(!mp_valid_view(MP_VIEW_LINK, 3));
   assert(mp_valid_view(MP_VIEW_ARTWORK, 0));
-  assert(mp_valid_view(MP_VIEW_PROGRAM, 10));
+  assert(mp_valid_view(MP_VIEW_PROGRAM, 15));
   assert(mp_valid_view(MP_VIEW_SOURCE, 2));
   assert(mp_valid_view(MP_VIEW_SOURCE_HINT, 2));
   assert(!mp_valid_view(MP_VIEW_SOURCE_HINT, 1));
