@@ -42,6 +42,27 @@ int main(int argc, char **argv) {
     assert([a[3][@"extra"] boolValue] && [a[3][@"name"] containsString:@"Norte - Sur"]);
     assert([a[4][@"discipline"] isEqual:@"Fútbol"] && ![a[4][@"live"] boolValue]);
     assert([[g eventsAt:[now dateByAddingTimeInterval:172800]][0][@"live"] boolValue]);
+    NSString *fixturesJSON = @"{\"matches\":[{\"league\":\"Spain La Liga\",\"sport\":\"Football\","
+      @"\"team1\":\"Norte\",\"team2\":\"Sur\",\"startTimestamp\":3600000,"
+      @"\"channels\":[{\"language\":\"ES\",\"links\":[\"https://test.invalid/player\"]}]},"
+      @"{\"league\":\"Spain Copa del Rey\",\"sport\":\"Football\",\"team1\":\"A\",\"team2\":\"B\",\"startTimestamp\":1000}]}";
+    NSArray *backup = MPGCFixtures([fixturesJSON dataUsingEncoding:4], 2);
+    assert(backup.count == 1 && !backup[0][@"sources"] && !backup[0][@"live"]);
+    NSString *official = @"<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"matches\":{\"laliga-easports\":["
+      @"{\"home_team\":{\"nickname\":\"Norte\"},\"away_team\":{\"nickname\":\"Sur\"},\"status\":\"PreMatch\","
+      @"\"time\":\"1970-01-01T01:00:00Z\",\"channels\":[{\"name\":\"DAZN\"},{\"name\":\"DAZN EN ABIERTO\"}]}"
+      @"]}}}}</script>";
+    NSArray *league = MPGCFixtures([official dataUsingEncoding:4], 0);
+    assert(league.count == 1 && [league[0][@"station"] isEqual:@"DAZN EN ABIERTO"]);
+    NSString *cup = @"[{\"status\":\"UPCOMING\",\"homeTeam\":{\"internationalName\":\"A\"},"
+      @"\"awayTeam\":{\"internationalName\":\"B\"},\"kickOffTime\":{\"dateTime\":\"1970-01-02T01:00:00Z\"}},null]";
+    NSArray *champions = MPGCFixtures([cup dataUsingEncoding:4], 1);
+    assert(champions.count == 1 && [champions[0][@"fixture"] isEqual:@"Champions"]);
+    assert(MPGCUpcoming(league, champions, backup, now).count == 2);
+    assert(MPGCUpcoming(nil, champions, backup, now).count == 2);
+    assert(!MPGCUpcoming(league, nil, backup, [now dateByAddingTimeInterval:20000]).count);
+    assert(!MPGCFixtures([@"{}" dataUsingEncoding:4], 0).count);
+
     // A provider can return duplicates and partial records. Keep the whole feed accessible even with sparse metadata.
     NSArray *sample = @[
       @{@"id" : @"A",

@@ -83,6 +83,11 @@ static NSString *airtime(NSDictionary *item) {
     return item[@"group"] ?: @"";
   NSDateFormatter *fmt = [NSDateFormatter new];
   fmt.dateFormat = @"HH:mm";
+  if (item[@"fixture"]) {
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"es_ES"];
+    fmt.dateFormat = @"EEE d MMM · HH:mm";
+    return [fmt stringFromDate:item[@"start"]].uppercaseString;
+  }
   NSString *prefix = [item[@"live"] boolValue]
                          ? @"EN DIRECTO"
                          : ([NSCalendar.currentCalendar isDateInTomorrow:item[@"start"]] ? @"MAÑANA" : @"HOY");
@@ -162,8 +167,12 @@ static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUIn
                       : !it[@"sources"] ? @"TV EN DIRECTO"
                       : !it[@"start"]   ? station
                                         : [NSString stringWithFormat:@"%@    ·    %@", station, time];
+  if (it[@"fixture"] && hero)
+    heading = [NSString stringWithFormat:@"%@   ·   %@", it[@"fixture"], time];
   NSString *detail = hero ? ([it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"")
                           : it[@"station"] ?: it[@"next"] ?: @"Ver canal";
+  if (hero && it[@"fixture"])
+    detail = [NSString stringWithFormat:@"%@   ·   %@", station, it[@"description"]];
   double duration = it[@"start"] && it[@"end"] ? [it[@"end"] timeIntervalSinceDate:it[@"start"]] : 0;
   double progress =
       [it[@"live"] boolValue] && duration > 0 ? MIN(1, MAX(0, -[it[@"start"] timeIntervalSinceNow] / duration)) : -1;
@@ -330,7 +339,9 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   NSDictionary *_provider;
   NSMutableDictionary *_cache;
   MPGCGuide *_guide;
-  NSDate *_guideTime;
+  NSDate *_guideTime, *_fixturesTime;
+  NSArray *_liga, *_uefa, *_sportHD;
+  BOOL _loadingFixtures;
   BOOL _live, _busy, _dirty;
   NSString *_kind, *_query, *_genre, *_order;
   NSUInteger _revision;
@@ -416,7 +427,7 @@ static void fillItem(NSDictionary *it, Item *out) {
         return matches;
       },
       ^(NSDictionary *it) {
-        if (it[@"sources"]) {
+        if (it[@"sources"] || it[@"fixture"]) {
           if (!self->_busy)
             [self play:it];
         } else {
@@ -426,9 +437,57 @@ static void fillItem(NSDictionary *it, Item *out) {
         }
       });
 }
+- (void)fixtures:(BOOL)force {
+  if (_loadingFixtures || (!force && [_fixturesTime timeIntervalSinceNow] < 0 && [_fixturesTime timeIntervalSinceNow] > -600))
+    return;
+  _loadingFixtures = YES;
+  NSDateFormatter *utc = [NSDateFormatter new];
+  utc.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  utc.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+  utc.dateFormat = @"yyyy-MM-dd";
+  NSString *url = [NSString stringWithFormat:@"https://match.uefa.com/v5/matches?competitionId=1&fromDate=%@&toDate=%@&limit=100&offset=0",
+      [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-10800]],
+      [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:45 * 86400]]];
+  __block int remaining = 2;
+  void (^finish)(void) = ^{
+    self->_fixturesTime = [NSDate date];
+    self->_loadingFixtures = NO;
+    if ([self->_kind isEqual:@"Partidos"])
+      [self rebuild];
+  };
+  NSArray *urls = @[@"https://www.laliga.com/iframes/external-consumer-broadcast", url];
+  for (int i = 0; i < 2; i++) {
+    download([NSURL URLWithString:urls[i]], 6, ^(NSData *data) {
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *items = MPGCFixtures(data, i);
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (i) self->_uefa = items;
+          else self->_liga = items;
+          if (--remaining)
+            return;
+          self->_sportHD = nil;
+          if (self->_liga.count && self->_uefa.count)
+            finish();
+          else
+            download([NSURL URLWithString:@"https://tvsport.guide/proxy.php?source=index"], 5, ^(NSData *backup) {
+              self->_sportHD = MPGCFixtures(backup, 2);
+              finish();
+            });
+        });
+      });
+    });
+  }
+}
 - (void)navigate:(NSString *)action {
   if (_busy)
     return;
+  if (_live && ([action isEqual:@"Partidos"] || ([_kind isEqual:@"Partidos"] && [action isEqual:@"Actualizar"]))) {
+    _kind = @"Partidos";
+    _genre = _query = nil;
+    [self fixtures:[action isEqual:@"Actualizar"]];
+    [self rebuild];
+    return;
+  }
   if ([action isEqual:@"Actualizar"]) {
     [_cache removeAllObjects];
     _guide = nil;
@@ -493,88 +552,104 @@ static void fillItem(NSDictionary *it, Item *out) {
     [status addObject:@"TV en directo"];
     NSDate *now = [NSDate date];
     _builtAt = now;
-    _events = [_guide eventsAt:now];
-    NSMutableArray *live = [NSMutableArray array], *later = [NSMutableArray array], *channels = [NSMutableArray array];
-    BOOL football = [_kind isEqual:@"Fútbol"];
-    BOOL sports = football || [_kind isEqual:@"Deportes"];
-    for (NSDictionary *e in _events) {
-      if (football && ![e[@"discipline"] isEqual:@"Fútbol"])
-        continue;
-      if (!e[@"start"] || (sports && ![e[@"sport"] boolValue]) || (_genre && ![e[@"group"] isEqual:_genre]))
-        continue;
-      [([e[@"live"] boolValue] ? live : later) addObject:e];
-    }
-    for (NSDictionary *ch in _guide.channels) {
-      if (football && ![@[@"TDP.TV", @"E3.TV", @"RMTV.TV", @"Top_Barça.TV", @"ETBD.TV"] containsObject:ch[@"id"]] &&
-          ![ch[@"name"] localizedCaseInsensitiveContainsString:@"futsal"])
-        continue;
-      if ((!sports || [ch[@"group"] isEqual:@"Deportivos"]) && (!_genre || [ch[@"group"] isEqual:_genre]))
-        [channels addObject:ch];
-    }
-    [later sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES] ]];
-    if (sports)
-      [live sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"extra" ascending:YES],
-                                    [NSSortDescriptor sortDescriptorWithKey:@"end" ascending:YES] ]];
-    NSMutableArray *featured = [NSMutableArray array], *matches = [NSMutableArray array];
-    NSMutableSet *featuredNames = [NSMutableSet set];
-    for (NSDictionary *e in live) {
-      if ([e[@"sport"] boolValue])
-        [matches addObject:e];
-      if (featured.count < 6 && [e[@"poster"] length] && ![featuredNames containsObject:e[@"name"]]) {
-        [featuredNames addObject:e[@"name"]];
-        [featured addObject:e];
+    if ([_kind isEqual:@"Partidos"]) {
+      NSArray *schedule = MPGCUpcoming(_liga, _uefa, _sportHD, now);
+      _featured = schedule.count ? @[schedule.firstObject] : @[@{
+        @"name": _loadingFixtures ? @"Consultando horarios…" : @"Sin partidos confirmados",
+        @"description": @"LaLiga y Champions · Pulsa Actualizar para consultar la agenda."
+      }];
+      _featureIndex = 0;
+      for (NSString *competition in @[@"LaLiga", @"Champions"]) {
+        NSMutableArray *games = [NSMutableArray array];
+        for (NSDictionary *game in schedule)
+          if ([game[@"fixture"] isEqual:competition])
+            [games addObject:game];
+        add([competition stringByAppendingString:@"   ·   Horarios"], @"tv", games);
       }
-    }
-    if (!featured.count) {
-      NSArray *fallback = live.count ? live : channels;
-      [featured addObjectsFromArray:[fallback subarrayWithRange:NSMakeRange(0, MIN(6, fallback.count))]];
-    }
-    _featured = featured;
-    _featureIndex = 0;
-    _rotateAt = app_now() + 9;
-    if (![_kind isEqual:@"Canales"] && ![_kind isEqual:@"Mis canales"]) {
-      add(football ? @"Fútbol en antena" : sports ? @"Deportes en antena" : @"Ahora en directo", @"tv", live);
-      if (!sports && matches.count && matches.count < live.count)
-        add(@"Deportes en directo", @"tv", matches);
-      if (sports) {
-        NSMutableDictionary *groups = [NSMutableDictionary dictionary];
-        for (NSDictionary *event in later) {
-          NSString *key = [event[@"extra"] boolValue] ? @"Resúmenes y programas" : event[@"discipline"];
-          if (!groups[key])
-            groups[key] = [NSMutableArray array];
-          [groups[key] addObject:event];
-        }
-        for (NSString *key in @[@"Fútbol", @"Baloncesto", @"Motor", @"Raqueta", @"Deportes", @"Resúmenes y programas"]) {
-          NSString *label = [key isEqual:@"Deportes"] ? @"Otros deportes" : key;
-          add([label stringByAppendingString:@"   ·   Próximas emisiones"], @"tv", groups[key]);
-        }
-      } else {
-        add(@"A continuación", @"tv", later);
+    } else {
+      _events = [_guide eventsAt:now];
+      NSMutableArray *live = [NSMutableArray array], *later = [NSMutableArray array], *channels = [NSMutableArray array];
+      BOOL football = [_kind isEqual:@"Fútbol"];
+      BOOL sports = football || [_kind isEqual:@"Deportes"];
+      for (NSDictionary *e in _events) {
+        if (football && ![e[@"discipline"] isEqual:@"Fútbol"])
+          continue;
+        if (!e[@"start"] || (sports && ![e[@"sport"] boolValue]) || (_genre && ![e[@"group"] isEqual:_genre]))
+          continue;
+        [([e[@"live"] boolValue] ? live : later) addObject:e];
       }
-    }
-    if (![_kind isEqual:@"Mis canales"]) {
-      add(sports ? @"Canales deportivos" : @"Canales", @"tv", channels);
-      if (!sports && !_genre.length) {
-        NSMutableOrderedSet *groups = [NSMutableOrderedSet orderedSet];
-        for (NSDictionary *ch in channels)
-          if ([ch[@"group"] length])
-            [groups addObject:ch[@"group"]];
-        for (NSString *group in groups) {
-          NSMutableArray *local = [NSMutableArray array];
+      for (NSDictionary *ch in _guide.channels) {
+        if (football && ![@[@"TDP.TV", @"E3.TV", @"RMTV.TV", @"Top_Barça.TV", @"ETBD.TV"] containsObject:ch[@"id"]] &&
+            ![ch[@"name"] localizedCaseInsensitiveContainsString:@"futsal"])
+          continue;
+        if ((!sports || [ch[@"group"] isEqual:@"Deportivos"]) && (!_genre || [ch[@"group"] isEqual:_genre]))
+          [channels addObject:ch];
+      }
+      [later sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES] ]];
+      if (sports)
+        [live sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"extra" ascending:YES],
+                                      [NSSortDescriptor sortDescriptorWithKey:@"end" ascending:YES] ]];
+      NSMutableArray *featured = [NSMutableArray array], *matches = [NSMutableArray array];
+      NSMutableSet *featuredNames = [NSMutableSet set];
+      for (NSDictionary *e in live) {
+        if ([e[@"sport"] boolValue])
+          [matches addObject:e];
+        if (featured.count < 6 && [e[@"poster"] length] && ![featuredNames containsObject:e[@"name"]]) {
+          [featuredNames addObject:e[@"name"]];
+          [featured addObject:e];
+        }
+      }
+      if (!featured.count) {
+        NSArray *fallback = live.count ? live : channels;
+        [featured addObjectsFromArray:[fallback subarrayWithRange:NSMakeRange(0, MIN(6, fallback.count))]];
+      }
+      _featured = featured;
+      _featureIndex = 0;
+      _rotateAt = app_now() + 9;
+      if (![_kind isEqual:@"Canales"] && ![_kind isEqual:@"Mis canales"]) {
+        add(football ? @"Fútbol en antena" : sports ? @"Deportes en antena" : @"Ahora en directo", @"tv", live);
+        if (!sports && matches.count && matches.count < live.count)
+          add(@"Deportes en directo", @"tv", matches);
+        if (sports) {
+          NSMutableDictionary *groups = [NSMutableDictionary dictionary];
+          for (NSDictionary *event in later) {
+            NSString *key = [event[@"extra"] boolValue] ? @"Resúmenes y programas" : event[@"discipline"];
+            if (!groups[key])
+              groups[key] = [NSMutableArray array];
+            [groups[key] addObject:event];
+          }
+          for (NSString *key in @[@"Fútbol", @"Baloncesto", @"Motor", @"Raqueta", @"Deportes", @"Resúmenes y programas"]) {
+            NSString *label = [key isEqual:@"Deportes"] ? @"Otros deportes" : key;
+            add([label stringByAppendingString:@"   ·   Próximas emisiones"], @"tv", groups[key]);
+          }
+        } else {
+          add(@"A continuación", @"tv", later);
+        }
+      }
+      if (![_kind isEqual:@"Mis canales"]) {
+        add(sports ? @"Canales deportivos" : @"Canales", @"tv", channels);
+        if (!sports && !_genre.length) {
+          NSMutableOrderedSet *groups = [NSMutableOrderedSet orderedSet];
           for (NSDictionary *ch in channels)
-            if ([ch[@"group"] isEqual:group])
-              [local addObject:ch];
-          if (local.count > 2)
-            add(group, @"tv", local);
+            if ([ch[@"group"] length])
+              [groups addObject:ch[@"group"]];
+          for (NSString *group in groups) {
+            NSMutableArray *local = [NSMutableArray array];
+            for (NSDictionary *ch in channels)
+              if ([ch[@"group"] isEqual:group])
+                [local addObject:ch];
+            if (local.count > 2)
+              add(group, @"tv", local);
+          }
         }
       }
+      if (_guide && !_guide.schedule.count)
+        [status addObject:@"Guía no disponible"];
+      if (!_guide)
+        [status addObject:@"Cargando…"];
+      else if (!_guide.channels.count)
+        [status addObject:@"Sin conexión a los canales. Pulsa Actualizar."];
     }
-    if (_guide && !_guide.schedule.count)
-      [status addObject:@"Guía no disponible"];
-    if (!_guide)
-      [status addObject:@"Cargando…"];
-    else if (!_guide.channels.count)
-      [status addObject:@"Sin conexión a los canales. Pulsa Actualizar."];
   } else {
     [status addObject:_provider[@"name"]];
     NSMutableSet *history = [NSMutableSet set];
@@ -601,10 +676,10 @@ static void fillItem(NSDictionary *it, Item *out) {
   for (NSString *s in @[ _kind ?: @"", _genre ?: @"", _order ?: @"" ])
     if (s.length && !(_live && [s isEqual:_kind]))
       [status addObject:s];
-  if (![_kind isEqual:@"Mis canales"] && !rows.count && (!_live || _guide) && (_live || (_movies && _shows)))
+  if (!_loadingFixtures && ![_kind isEqual:@"Mis canales"] && !rows.count && (!_live || _guide) && (_live || (_movies && _shows)))
     [status addObject:@"Sin resultados"];
   NSMutableArray *actions =
-      _live ? [@[ @"Todo", @"Fútbol", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
+      _live ? [@[ @"Todo", @"Partidos", @"Fútbol", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
   if (_live && sb_live_available())
     [actions addObject:@"Mis canales"];
   NSMutableArray *buttons = [NSMutableArray array];
@@ -750,6 +825,15 @@ static void fillItem(NSDictionary *it, Item *out) {
                  }];
 }
 - (void)play:(NSDictionary *)entry {
+  if (entry[@"fixture"]) {
+    NSString *info = [NSString stringWithFormat:@"%@   ·   %@\n%@\n\n%@", entry[@"fixture"], airtime(entry),
+                      entry[@"station"], entry[@"description"]];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Volver" style:UIAlertActionStyleCancel handler:nil]];
+    [mp_presenter() presentViewController:sheet animated:YES completion:nil];
+    return;
+  }
   if ([entry[@"start"] timeIntervalSinceNow] > 0) {
     NSString *info = [NSString stringWithFormat:@"%@   ·   %@\\n\\n%@", entry[@"station"], airtime(entry), entry[@"description"] ?: @""];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
@@ -858,7 +942,7 @@ void mpgc_rows(void *board, int live, MPRowSink add) {
 void mpgc_fill(int live, int section, int index, Item *out, ColFolder *folder) {
   NSDictionary *it = entry(live, section, index);
   if (folder) {
-    NSString *title = it[@"sources"]
+    NSString *title = (it[@"sources"] || it[@"fixture"])
                           ? [NSString stringWithFormat:@"%@ %@ %@", it[@"station"] ?: @"", it[@"name"], airtime(it)]
                           : it[@"name"];
     snprintf(folder->title, sizeof folder->title, "%s", title.UTF8String ?: "");
@@ -873,7 +957,7 @@ void mpgc_choose(int live, int section, int index) {
     return;
   MPCatalog *m = catalog(live);
   if (live && section == -2) {
-    if (it[@"sources"] && !m->_busy)
+    if ((it[@"sources"] || it[@"fixture"]) && !m->_busy)
       [m play:it];
     return;
   }
@@ -885,7 +969,7 @@ void mpgc_choose(int live, int section, int index) {
     topnav_focus();
   } else if (it[@"action"])
     [m navigate:it[@"action"]];
-  else if (it[@"sources"] && !m->_busy)
+  else if ((it[@"sources"] || it[@"fixture"]) && !m->_busy)
     [m play:it];
 }
 void mpgc_draw(int live, int section, int index, int focused, float x, float y, float w, float h) {
@@ -1045,6 +1129,8 @@ void mpgc_tick(void) {
   if (!mpgc_in_provider() && !onGuide())
     return;
   MPCatalog *m = catalog(SCR != SCR_COL);
+  if (onGuide() && [m->_kind isEqual:@"Partidos"] && !app_overlay)
+    [m fixtures:NO];
   if (onGuide() && m->_guide && !m->_busy && !app_overlay && [m->_builtAt timeIntervalSinceNow] < -60) {
     [m rebuild];
     board_refresh_quiet();

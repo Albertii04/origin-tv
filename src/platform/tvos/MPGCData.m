@@ -214,6 +214,105 @@ static NSString *discipline(NSString *title, NSString *category) {
 }
 @end
 
+// Competition feeds describe kickoffs, not TV reruns. Never infer a live signal from a channel label.
+static NSDictionary *objectMap(id x) { return [x isKindOfClass:NSDictionary.class] ? x : @{}; }
+static NSArray *objectList(id x) { return [x isKindOfClass:NSArray.class] ? x : @[]; }
+static NSString *club(id x, int provider) {
+  NSDictionary *team = objectMap(x);
+  if (!provider)
+    return str(team[@"nickname"]);
+  NSString *es = str(objectMap(objectMap(team[@"translations"])[@"displayName"])[@"ES"]);
+  return es.length ? es : str(team[@"internationalName"]);
+}
+
+NSArray *MPGCFixtures(NSData *data, int provider) {
+  if (!data.length || data.length > 8 * 1024 * 1024)
+    return @[];
+  if (provider == 0) {
+    NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    NSRange tag = [html rangeOfString:@"id=\"__NEXT_DATA__\""];
+    if (!html || tag.location == NSNotFound)
+      return @[];
+    NSString *tail = [html substringFromIndex:NSMaxRange(tag)];
+    NSRange begin = [tail rangeOfString:@">"], end = [tail rangeOfString:@"</script>"];
+    if (begin.location == NSNotFound || end.location == NSNotFound || end.location <= NSMaxRange(begin))
+      return @[];
+    data = [[tail substringWithRange:NSMakeRange(NSMaxRange(begin), end.location - NSMaxRange(begin))]
+        dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (!provider)
+    for (NSString *key in @[@"props", @"pageProps", @"matches", @"laliga-easports"])
+      root = objectMap(root)[key];
+  if (provider == 2)
+    root = objectMap(root)[@"matches"];
+  NSMutableArray *out = [NSMutableArray array];
+  NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+  for (id raw in objectList(root)) {
+    NSDictionary *m = objectMap(raw);
+    BOOL uefa = provider == 1;
+    NSString *home, *away, *station, *league;
+    NSDate *kick;
+    if (provider == 2) {
+      // Sport HD schedule fallback only. ES includes Latin America. Ignore all embed URLs.
+      NSString *name = str(m[@"league"]);
+      if (![m[@"sport"] isEqual:@"Football"] ||
+          ![@[@"Spain La Liga", @"Europe UEFA Champions League"] containsObject:name] ||
+          ![m[@"startTimestamp"] isKindOfClass:NSNumber.class])
+        continue;
+      uefa = [name hasPrefix:@"Europe"];
+      home = str(m[@"team1"]);
+      away = str(m[@"team2"]);
+      kick = [NSDate dateWithTimeIntervalSince1970:[m[@"startTimestamp"] doubleValue] / 1000];
+      station = @"Sport HD · Horario sin confirmar";
+    } else {
+      NSString *status = str(m[@"status"]).uppercaseString;
+      if (![@[@"PREMATCH", @"UPCOMING", @"LIVE", @"IN_PLAY", @"PLAYING", @"HALFTIME", @"INPLAY"] containsObject:status])
+        continue;
+      home = club(m[uefa ? @"homeTeam" : @"home_team"], provider);
+      away = club(m[uefa ? @"awayTeam" : @"away_team"], provider);
+      kick = [iso dateFromString:str(uefa ? objectMap(m[@"kickOffTime"])[@"dateTime"] : m[@"time"])];
+      NSMutableOrderedSet *channels = [NSMutableOrderedSet orderedSet];
+      for (id c in objectList(m[@"channels"])) {
+        NSString *channel = str(objectMap(c)[@"name"]);
+        if (channel.length)
+          [channels addObject:channel];
+      }
+      if ([channels containsObject:@"DAZN EN ABIERTO"])
+        [channels removeObject:@"DAZN"];
+      station = uefa ? @"Movistar+ · España" : channels.count ? [channels.array componentsJoinedByString:@" · "] : @"Canal por confirmar";
+    }
+    if (!home.length || !away.length || !kick || home.length > 100 || away.length > 100)
+      continue;
+    league = uefa ? @"Champions" : @"LaLiga";
+    NSString *title = [NSString stringWithFormat:@"%@ – %@", home, away];
+    [out addObject:@{@"id":[league stringByAppendingString:title], @"name":title, @"start":kick,
+                     @"type":@"tv", @"fixture":league, @"station":station, @"sport":@YES,
+                     @"description":@"Solo horario. No hay señal en castellano verificada en MPGC.TV."}];
+    if (out.count == 150)
+      break;
+  }
+  return out;
+}
+
+NSArray *MPGCUpcoming(NSArray *liga, NSArray *uefa, NSArray *fallback, NSDate *now) {
+  NSMutableArray *rows = [NSMutableArray array];
+  NSMutableSet *seen = [NSMutableSet set];
+  for (NSArray *list in @[liga ?: @[], uefa ?: @[], fallback ?: @[]]) {
+    for (NSDictionary *event in list) {
+      if (list == fallback && ([event[@"fixture"] isEqual:@"LaLiga"] ? liga.count : uefa.count))
+        continue;
+      NSTimeInterval dt = [event[@"start"] timeIntervalSinceDate:now];
+      if (dt < -3 * 3600 || dt > 45 * 86400 || [seen containsObject:event[@"id"]])
+        continue;
+      [seen addObject:event[@"id"]];
+      [rows addObject:event];
+    }
+  }
+  return [rows sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
+}
+
+
 static NSString *localizedGenre(NSString *genre) {
   NSDictionary *names = @{
     @"Action" : @"Acción",
