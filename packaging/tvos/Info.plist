@@ -23,7 +23,7 @@
 		<string>@PLATFORM@</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>@VERSION@</string>
+	<string>4.0.1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>

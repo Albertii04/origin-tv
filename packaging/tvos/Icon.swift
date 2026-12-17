@@ -13,37 +13,36 @@ for (label,w,h) in [("Large",1280,768),("Small",400,240)] {
         let c = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:rgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.scaleBy(x:CGFloat(w)/1280,y:CGFloat(h)/768)
         if layer != "Front" {
-            c.drawLinearGradient(gradient([color(0x040822),color(0x102454),color(0x110b35)]),start:.zero,end:CGPoint(x:1200,y:768),options:[.drawsAfterEndLocation])
-            func bloom(_ x: CGFloat,_ y: CGFloat,_ radius: CGFloat,_ hue: Int,_ a: Double) {
-                let p=CGPoint(x:x,y:y)
-                c.drawRadialGradient(gradient([color(hue,a),color(hue,0)]),startCenter:p,startRadius:0,endCenter:p,endRadius:radius,options:[])
-            }
-            bloom(288,808,705,0x04cfe5,0.54)
-            bloom(1100,12,792,0x6a34fe,0.78)
-            bloom(628,315,375,0x000321,0.67)
+            c.drawLinearGradient(gradient([color(0x282b30),color(0x0c0d10),color(0x050506)]),
+                                 start:CGPoint(x:460,y:768),end:CGPoint(x:790,y:0),
+                                 options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
         }
         if layer != "Back" {
-            // Folded M on two planes, with a triangular play aperture.
-            func facet(_ p:[(Int,Int)],_ colors:[Int],_ reverse:Bool=false) {
-                let path=CGMutablePath()
-                path.addLines(between:p.map{CGPoint(x:$0.0,y:$0.1)})
-                path.closeSubpath()
-                c.saveGState()
-                c.addPath(path); c.clip()
-                c.drawLinearGradient(gradient(colors.map{color($0)}),start:CGPoint(x:reverse ? 878:435,y:635),end:CGPoint(x:reverse ? 556:725,y:298),options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
-                c.restoreGState()
-                c.addPath(path); c.setStrokeColor(color(0xffffff,0.34)); c.setLineWidth(1.7); c.strokePath()
-            }
-            facet([(407,320),(407,612),(526,612),(526,364)], [0xa8ffff,0x1ccbff,0x1848dc])
-            facet([(407,612),(526,612),(747,405),(640,344)], [0xfaffff,0x8bf8ff,0x22a2fd])
-            facet([(640,505),(754,612),(873,612),(640,344)], [0xefffff,0x65b2ff,0x6751ff],true)
-            facet([(754,476),(873,612),(873,320),(754,364)], [0xe8ecff,0x9588ff,0x5634ea],true)
-            facet([(605,414),(605,310),(696,362)], [0xffffff,0xf5ffff])
-            let font = NSFont.systemFont(ofSize:100,weight:.heavy)
-            let text = NSAttributedString(string:"MPGC.TV",attributes:[.font:font,.foregroundColor:NSColor.white,.kern:6])
-            let line=CTLineCreateWithAttributedString(text)
-            c.textPosition=CGPoint(x:(1280-CTLineGetTypographicBounds(line,nil,nil,nil))/2,y:156)
-            CTLineDraw(line,c)
+            // A single continuous ribbon. The open counter doubles as a play symbol.
+            let mark = CGMutablePath()
+            mark.move(to:CGPoint(x:481,y:380))
+            mark.addLine(to:CGPoint(x:481,y:522))
+            mark.addCurve(to:CGPoint(x:581,y:580),control1:CGPoint(x:481,y:582),control2:CGPoint(x:529,y:610))
+            mark.addLine(to:CGPoint(x:827,y:438))
+            mark.addCurve(to:CGPoint(x:827,y:330),control1:CGPoint(x:878,y:409),control2:CGPoint(x:878,y:359))
+            mark.addLine(to:CGPoint(x:536,y:162))
+            mark.addCurve(to:CGPoint(x:481,y:194),control1:CGPoint(x:510,y:147),control2:CGPoint(x:481,y:163))
+            mark.addLine(to:CGPoint(x:481,y:228))
+            mark.addCurve(to:CGPoint(x:506,y:271),control1:CGPoint(x:481,y:247),control2:CGPoint(x:489,y:261))
+            mark.addLine(to:CGPoint(x:694,y:379))
+            mark.addQuadCurve(to:CGPoint(x:694,y:389),control:CGPoint(x:703,y:384))
+            mark.addLine(to:CGPoint(x:590,y:449))
+            mark.addQuadCurve(to:CGPoint(x:580,y:443),control:CGPoint(x:580,y:455))
+            mark.addLine(to:CGPoint(x:580,y:414))
+            mark.addCurve(to:CGPoint(x:556,y:372),control1:CGPoint(x:580,y:395),control2:CGPoint(x:572,y:382))
+            mark.addLine(to:CGPoint(x:513,y:347))
+            mark.addCurve(to:CGPoint(x:481,y:365),control1:CGPoint(x:499,y:339),control2:CGPoint(x:481,y:347))
+            mark.closeSubpath()
+            c.addPath(mark)
+            c.clip()
+            c.drawLinearGradient(gradient([color(0xffffff),color(0xe4e7ed)]),
+                                 start:CGPoint(x:640,y:540),end:CGPoint(x:640,y:140),
+                                 options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
         }
         let url = layer=="Preview" ? URL(fileURLWithPath:"packaging/tvos/MPGC-\(label).png") : catalog.appendingPathComponent("App Icon - \(label).imagestack/\(layer).imagestacklayer/Content.imageset/\(layer.lowercased()).png")
         try! NSBitmapImageRep(cgImage:c.makeImage()!).representation(using:.png,properties:[:])!.write(to:url)
