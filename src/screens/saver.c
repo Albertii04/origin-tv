@@ -6,6 +6,12 @@
    moves (the mark, then the clock and the title, which trade sides): the glass flows there, the title fades across, so
    nothing stays on the same pixels of the panel. */
 #include "screens/saver.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#define SAVER_BRAND "MPGC.TV"
+#else
+#define SAVER_BRAND "Origin"
+#endif
 #include "screens/player.h"
 #include "core/app.h"
 #include "core/i18n.h"
@@ -186,7 +192,11 @@ static void scene_start(GLuint tex, float asp) {
   SS.loading = 0;
   int nx = !SS.top;
   SsLayer *l = &SS.L[nx];
+#if SB_REMOTE_PAD
+  l->ok = mp_ambient_store(nx, tex);
+#else
   bake(l, tex, asp);
+#endif
   if (!l->ok) {
     SS.nextAt = app_now() + 0.6;
     return;
@@ -294,6 +304,9 @@ void saver_tick(float dt) {
     if (SS.freeAt && now >= SS.freeAt) {
       SS.freeAt = 0;
       for (int i = 0; i < 2; i++) {
+#if SB_REMOTE_PAD
+        mp_ambient_store(i, 0);
+#endif
         gfx_target_free(&SS.L[i].t);
         SS.L[i].ok = 0;
       }
@@ -386,6 +399,10 @@ static void layer_draw(const SsLayer *l, float dim) {
         tx = (l->kb ? -0.01f + 0.02f * k : 0.012f - 0.024f * k) * SB_W,
         ty = (l->kb ? 0.008f - 0.012f * k : 0.006f - 0.012f * k) * SB_H;
   float w = SB_W * s, h = SB_H * s, x = SB_W / 2 - w / 2 + s * tx, y = SB_H / 2 - h / 2 + s * ty;
+#if SB_REMOTE_PAD
+  if (mp_ambient_draw((int)(l - SS.L), x, y, w, h, l->a.v))
+    return;
+#endif
   int c = (int)(255 * (1 - dim) + 0.5f); /* the slow settling dims the picture itself: no extra full-screen layer */
   gfx_image(l->t.tex, x, y, w, h, 0, RGBA(c, c, c, (int)(255 * l->a.v + 0.5f)), 0, 1, 1, 0);
 }
@@ -404,6 +421,10 @@ static void layer_xf(const SsLayer *l, float *x, float *y, float *w, float *h) {
 /* liquid glass over the scene: both pictures as they show (the one coming in over the one going), bent towards the
  * edges */
 static void ss_glass(float x, float y, float w, float h, float r, float pull, float dim) {
+#if SB_REMOTE_PAD
+  if (mp_material(x, y, w, h, r))
+    return;
+#endif
   for (int i = 0; i < 2; i++) {
     const SsLayer *l = i ? &SS.L[SS.top] : &SS.L[!SS.top];
     if (!l->ok || l->a.v <= 0.001f)
@@ -449,10 +470,13 @@ void saver_draw(void) {
         dim = SS.on ? 0.45f * (1 - powf(1 - dk, 2)) : 0; /* the TV settles: darker over the first 40 s */
   layer_draw(und, dim);
   layer_draw(top, dim);
+#if SB_REMOTE_PAD
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(dim * 255)));
+#endif
   /* the mark: top left (or right), "Origin" in a pill of glass that flows to the other corner when it moves */
   static float w1 = -1, wc;
   if (w1 < 0) {
-    w1 = text_width("Origin", 36, 800, 0.2f);
+    w1 = text_width(SAVER_BRAND, 36, 800, 0.2f);
     wc = text_width(":", 88, 400, -1.5f) + 4;
   } /* measured once */
   float dt = app_dt(), dimA2 = dim;
@@ -471,7 +495,10 @@ void saver_draw(void) {
       gfx_scale_push(sx, sy, SS.mX + mw / 2, SS.mY + mh / 2);
       ss_glass(SS.mX, SS.mY, mw, mh, mh / 2, 22, dimA2);
       float x = SS.mX + 32, y = SS.mY + (mh - text_line_height(36)) / 2;
-      text_draw("Origin", x, y, 36, 800, WHITE_A(230), 0.2f, 0, ALIGN_LEFT);
+#if SB_REMOTE_PAD
+      if (!mp_detail_block(MP_VIEW_HEADING, SS.mX, SS.mY, mw, mh, (const char *[]){SAVER_BRAND, "1"}, 2, 0, 36))
+#endif
+        text_draw(SAVER_BRAND, x, y, 36, 800, WHITE_A(230), 0.2f, 0, ALIGN_LEFT);
       gfx_scale_pop();
       gfx_opacity_pop();
     }
@@ -504,26 +531,32 @@ void saver_draw(void) {
       gfx_opacity_push(pa);
       gfx_scale_push(sx, sy, SS.cX + cw / 2, SS.cY + ch / 2);
       ss_glass(SS.cX, SS.cY, cw, ch, 44, 30, dimA2);
-      float x = SS.cX + cw / 2 - tw / 2, tyy = SS.cY + 22, dy = tyy + tlh + 6;
-      text_draw(SS.date, SS.cX + cw / 2, dy, 24, 400, WHITE_A(190), 0.3f, 0, ALIGN_CENTER);
-      float ha = SS.hhNew.on ? timer_x(&SS.hhNew) : 1, mma = SS.mmNew.on ? timer_x(&SS.mmNew) : 1;
-      if (ha < 1)
-        gfx_opacity_push(ha);
-      for (int k = 0; k < 2 && SS.hh[k]; k++) {
-        char t[2] = { SS.hh[k], 0 };
-        text_draw(t, x + cell * k + cell / 2, tyy, 88, 400, WHITE_A(225), 0, 0, ALIGN_CENTER);
+#if SB_REMOTE_PAD
+      if (!mp_detail_block(MP_VIEW_CLOCK, SS.cX + 16, SS.cY, cw - 32, ch,
+                           (const char *[]){SS.hh, SS.mm, SS.date}, 3, 0, 0))
+#endif
+      {
+        float x = SS.cX + cw / 2 - tw / 2, tyy = SS.cY + 22, dy = tyy + tlh + 6;
+        text_draw(SS.date, SS.cX + cw / 2, dy, 24, 400, WHITE_A(190), 0.3f, 0, ALIGN_CENTER);
+        float ha = SS.hhNew.on ? timer_x(&SS.hhNew) : 1, mma = SS.mmNew.on ? timer_x(&SS.mmNew) : 1;
+        if (ha < 1)
+          gfx_opacity_push(ha);
+        for (int k = 0; k < 2 && SS.hh[k]; k++) {
+          char t[2] = { SS.hh[k], 0 };
+          text_draw(t, x + cell * k + cell / 2, tyy, 88, 400, WHITE_A(225), 0, 0, ALIGN_CENTER);
+        }
+        if (ha < 1)
+          gfx_opacity_pop();
+        text_draw(":", x + wh + 2, tyy - 6, 88, 400, WHITE_A(225), -1.5f, 0, ALIGN_LEFT);
+        if (mma < 1)
+          gfx_opacity_push(mma);
+        for (int k = 0; k < 2 && SS.mm[k]; k++) {
+          char t[2] = { SS.mm[k], 0 };
+          text_draw(t, x + wh + wc + cell * k + cell / 2, tyy, 88, 400, WHITE_A(225), 0, 0, ALIGN_CENTER);
+        }
+        if (mma < 1)
+          gfx_opacity_pop();
       }
-      if (ha < 1)
-        gfx_opacity_pop();
-      text_draw(":", x + wh + 2, tyy - 6, 88, 400, WHITE_A(225), -1.5f, 0, ALIGN_LEFT);
-      if (mma < 1)
-        gfx_opacity_push(mma);
-      for (int k = 0; k < 2 && SS.mm[k]; k++) {
-        char t[2] = { SS.mm[k], 0 };
-        text_draw(t, x + wh + wc + cell * k + cell / 2, tyy, 88, 400, WHITE_A(225), 0, 0, ALIGN_CENTER);
-      }
-      if (mma < 1)
-        gfx_opacity_pop();
       gfx_scale_pop();
       gfx_opacity_pop();
     }
@@ -560,11 +593,17 @@ void saver_draw(void) {
       th = lines * 64 * 1.05f;
     }
     float mh = text_line_height(24), y = SB_H - 92 - SS.infoDy - mh - 18 - th + SS.infoY.v;
-    if (lt)
-      gfx_image(lt, right ? ax - lw : ax, y, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
-    else
-      text_draw_wrapped(SS.cur.name, ax, y, 780, 2, 64, 800, WHITE_A(255), -1.2f, al, 64 * 1.05f);
-    text_draw(SS.meta, ax, y + th + 18, 24, 600, WHITE_A(184), 0.4f, 780, al);
+#if SB_REMOTE_PAD
+    if (!mp_detail_block(MP_VIEW_AMBIENT, right ? ax - 780 : ax, y, 780, th + 18 + mh,
+                         (const char *[]){SS.cur.name, SS.meta}, 2, lt, right))
+#endif
+    {
+      if (lt)
+        gfx_image(lt, right ? ax - lw : ax, y, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+      else
+        text_draw_wrapped(SS.cur.name, ax, y, 780, 2, 64, 800, WHITE_A(255), -1.2f, al, 64 * 1.05f);
+      text_draw(SS.meta, ax, y + th + 18, 24, 600, WHITE_A(184), 0.4f, 780, al);
+    }
     gfx_opacity_pop();
   }
   gfx_opacity_pop();

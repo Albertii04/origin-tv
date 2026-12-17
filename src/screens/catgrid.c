@@ -232,31 +232,43 @@ static void cat_focus(int i, int b) {
 }
 static void draw(void) {
   int rtl = app_rtl();
-  text_draw(G.p.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96,
-            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+#if SB_REMOTE_PAD
+  if (rtl || !mp_detail_block(MP_VIEW_HEADING, 48, 118, SB_W - 96, 59, (const char *[]){G.p.title, "0"}, 2, 0, 44))
+#endif
+  {
+    text_draw(G.p.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96,
+              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  }
   float top = 120 + 104;
   gfx_clip_push(34, top, SB_W - 34, SB_H - top);
   float fa = G.fade.on ? 1 - powf(1 - timer_x(&G.fade), 2) : 1;
   gfx_opacity_push(fa);
   gfx_offset_push(nudge_x(&G.nudge), nudge_y(&G.nudge) + top + G.gridY.v);
-  if (G.loading) { /* loading: a thin line under the title, a short accent stroke sweeping along it */
-    double t = app_now() - G.loadT0;
-    float in = (float)((t - 0.15) / 0.3);
-    in = in < 0 ? 0 : in > 1 ? 1 : in;
-    if (in > 0) {
-      float W = 360, x0 = rtl ? SB_W - 48 - 40 - W : 48 + 40, ph = (float)fmod(t, 1.4) / 1.4f,
-            e = ph * ph * (3 - 2 * ph), sw = W * 0.32f, sx = x0 - sw + (W + sw) * e;
-      gfx_opacity_push(in);
-      gfx_rrect(x0, 52, W, 3, 1.5f, WHITE_A(22));
-      float l = sx < x0 ? x0 : sx, r = sx + sw > x0 + W ? x0 + W : sx + sw;
-      if (r - l > 1)
-        gfx_rrect(l, 52, r - l, 3, 1.5f, ACC);
-      gfx_opacity_pop();
-    }
-  } /* the stroke enters and leaves at the line's ends */
-  if (G.empty && !G.loading)
-    text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
-              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+#if SB_REMOTE_PAD
+  if (rtl || !(G.loading || G.empty) ||
+      !mp_detail_block(MP_VIEW_NOTICE, 48, 20, SB_W - 96, 280,
+                       (const char *[]){T("Nothing found."), "", "magnifyingglass"}, 3, 0, G.loading))
+#endif
+  {
+    if (G.loading) { /* loading: a thin line under the title, a short accent stroke sweeping along it */
+      double t = app_now() - G.loadT0;
+      float in = (float)((t - 0.15) / 0.3);
+      in = in < 0 ? 0 : in > 1 ? 1 : in;
+      if (in > 0) {
+        float W = 360, x0 = rtl ? SB_W - 48 - 40 - W : 48 + 40, ph = (float)fmod(t, 1.4) / 1.4f,
+              e = ph * ph * (3 - 2 * ph), sw = W * 0.32f, sx = x0 - sw + (W + sw) * e;
+        gfx_opacity_push(in);
+        gfx_rrect(x0, 52, W, 3, 1.5f, WHITE_A(22));
+        float l = sx < x0 ? x0 : sx, r = sx + sw > x0 + W ? x0 + W : sx + sw;
+        if (r - l > 1)
+          gfx_rrect(l, 52, r - l, 3, 1.5f, ACC);
+        gfx_opacity_pop();
+      }
+    } /* the stroke enters and leaves at the line's ends */
+    if (G.empty && !G.loading)
+      text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
+                rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  }
   /* the cards; the focused one last, over its neighbours as it grows */
   int fi = !topNav.active && G.idx < G.items.n ? G.idx : -1;
   float hp = app_hold_progress();

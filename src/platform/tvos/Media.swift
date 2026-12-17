@@ -94,7 +94,7 @@ final class MediaBlock: UIView {
     private var artwork: UIImage?
     // UIKit lifts the image inside the focused control, with the original
     // SwiftUI surface retained for clipped cells and Reduce Motion.
-    @objc var liftImage: UIImage? { style == MP_VIEW_PROVIDER || style == MP_VIEW_ARTWORK ? artwork : nil }
+    @objc var liftImage: UIImage? { style == MP_VIEW_ARTWORK ? artwork : nil }
     private var style = -1
     private var value = -1.0
 
@@ -123,7 +123,7 @@ final class MediaBlock: UIView {
                 case MP_VIEW_TABS: BrowseTabs(parts: parts, selection: Int(amount))
                 case MP_VIEW_SHELF: ShelfHeading(title: parts[0])
                 case MP_VIEW_CAPTION: PosterCaption(parts: parts, progress: amount)
-                case MP_VIEW_PROVIDER: ProviderTile(parts: parts, artwork: image, focused: amount != 0)
+                case MP_VIEW_FILTER: GuideFilter(parts: parts, focused: amount != 0)
                 case MP_VIEW_ACTION: MediaAction(parts: parts, hold: amount)
                 case MP_VIEW_CREDIT: Credit(name: parts[0], portrait: image, focused: amount != 0)
                 case MP_VIEW_ARTWORK:
@@ -136,6 +136,14 @@ final class MediaBlock: UIView {
                 case MP_VIEW_PLAYBACK_OPTION: PlaybackOption(parts: parts, artwork: image, selected: amount != 0)
                 case MP_VIEW_PROGRAM: GuideTile(parts: parts, background: image, focused: amount != 0)
                 case MP_VIEW_PROFILE: ProfileTile(parts: parts, avatar: image, focus: amount)
+                case MP_VIEW_NOTICE: BrowseNotice(parts: parts, loading: amount > 0)
+                case MP_VIEW_BACKDROP:
+                    if let image { AmbientBackdrop(photo: image) }
+                case MP_VIEW_CLOCK: AmbientClock(parts: parts)
+                case MP_VIEW_AMBIENT: AmbientTitle(parts: parts, logo: image, trailing: amount != 0)
+                case MP_VIEW_LINK: LinkInstructions(parts: parts, code: image)
+                case MP_VIEW_QR:
+                    if let image { ScanCode(code: image, inset: amount) }
                 case MP_VIEW_ACCOUNT: AccountControl(parts: parts, selected: amount != 0)
                 case MP_VIEW_RATINGS: Ratings(parts: parts, total: amount)
                 case MP_VIEW_REVIEW: Review(parts: parts, focused: amount != 0)

@@ -18,7 +18,8 @@
 #import <UIKit/UIKit.h>
 extern UIViewController *mp_presenter(void);
 extern void mp_program(UIImage *, NSArray *, BOOL, float, float, float, float);
-extern void mp_provider_tile(UIImage *, NSString *, BOOL, BOOL, float, float, float, float);
+extern void mp_filter_tile(NSString *, BOOL, BOOL, float, float, float, float);
+extern void mp_brand(UIImage *);
 extern void mp_tile(UIImage *, float, float, float, float);
 
 static __weak UIWindow *origin;
@@ -875,7 +876,12 @@ void mpgc_draw(int live, int section, int index, int focused, float x, float y, 
         [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
       }
     }
-    mp_provider_tile(art, it[@"name"], [it[@"chosen"] boolValue], focused, x, y, w, h);
+    // The full brand image already has its corners. As in 4.6, allow the
+    // unmasked UIImageView to supply tvOS lift, shadow and remote tilt.
+    if (art)
+      mp_tile(art, x, y, w, h);
+    else
+      mp_filter_tile(it[@"name"], [it[@"chosen"] boolValue], focused, x, y, w, h);
   }
 }
 // One contextual toolbar replaces the global tabs inside a provider. All
@@ -887,7 +893,7 @@ static NSArray *actions(void) {
   return items;
 }
 void mpgc_header_focus(int index, int unused) {
-  if (!mpgc_in_provider())
+  if (!mpgc_in_provider() || index < 0 || index >= actions().count)
     return;
   headerIndex = index;
   topnav_focus();
@@ -917,29 +923,22 @@ void mpgc_header(void) {
     static UIImage *colourLogo;
     if (!colourLogo)
       colourLogo = tile(CGSizeMake(150, 90), m->_provider, NO);
-    mp_tile(colourLogo, 58, 11, 150, 90);
-  } else if (logo) {
-    CGFloat scale = MIN(208 / logo.size.width, 74 / logo.size.height);
-    CGFloat w = logo.size.width * scale, h = logo.size.height * scale;
-    mp_tile(logo, 58, 56 - h / 2, w, h);
+    logo = colourLogo;
   }
+  mp_brand(logo);
   CGFloat x = 320;
   const CGFloat widths[] = {360, 130, 208, 156, 202, 198, 214};
-  MPTab tabs[sizeof(widths) / sizeof(*widths)];
   NSString *search = [@"Buscar en " stringByAppendingString:m->_provider[@"name"]];
   for (int i = 0; i < actions().count; i++) {
-    NSString *title = actions()[i];
-    if (i == 0)
-      title = search;
-    tabs[i] = (MPTab){title.UTF8String, i ? "" : "magnifyingglass", x, widths[i], 0};
-    hit_control(topNav.active && i == headerIndex, title.UTF8String, x, 26, widths[i], 60, mpgc_header_focus,
-                headerAction, i, 0);
+    NSString *title = i ? actions()[i] : search;
+    mp_destination(i, title.UTF8String, i ? "" : "magnifyingglass", x, widths[i], 0, topNav.active && i == headerIndex,
+                   0);
     x += widths[i] + 10;
   }
-  mp_tabs(26, 60, tabs, (int)actions().count, topNav.active ? headerIndex : -1);
   if (m->_rows.count <= 1) {
     NSString *status = m->_rows.firstObject[@"name"];
-    text_draw(status.UTF8String ?: "", 960, 490, 32, 500, 0xffeeeeee, 0, 1680, ALIGN_CENTER);
+    mp_detail_block(MP_VIEW_NOTICE, 120, 380, 1680, 250,
+                    (const char *[]){status.UTF8String ?: "", "", "rectangle.stack"}, 3, 0, !m->_movies || !m->_shows);
   }
 }
 

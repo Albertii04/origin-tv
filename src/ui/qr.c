@@ -1,5 +1,8 @@
-#include "ui/qr.h"
 #include "ui/gfx.h"
+#include "ui/qr.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "qrcodegen.h"
 #include <string.h>
 #include <stdlib.h>
@@ -74,10 +77,21 @@ static QrCached *qr_get(const char *text) {
   free(px);
   return c;
 }
+#if SB_REMOTE_PAD
+// Pass only the raster mask to SwiftUI, never the sign-in URL.
+unsigned qr_mask(const char *text) {
+  QrCached *code = text && *text ? qr_get(text) : NULL;
+  return code ? code->tex : 0;
+}
+#endif
 int qr_draw(const char *text, float x, float y, float size, float radius, float pad) {
   QrCached *c = qr_get(text);
   if (!c)
     return 0;
+#if SB_REMOTE_PAD
+  if (mp_detail_block(MP_VIEW_QR, x, y, size, size, NULL, 0, c->tex, pad / size))
+    return 1;
+#endif
   gfx_rrect(x, y, size, size, radius, WHITE_A(255));
   float inner = size - 2 * pad, cell = inner / c->n;
   (void)cell;

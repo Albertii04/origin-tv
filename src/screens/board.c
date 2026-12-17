@@ -2236,8 +2236,16 @@ static GLuint grad_tex(int vertical) {
   t[vertical] = vertical ? gfx_tex_create(px, 1, 64, 1, 1) : gfx_tex_create(px, 64, 1, 1, 1);
   return t[vertical];
 }
+#if SB_REMOTE_PAD
+static int tv_summary(const MetaParts *mp, const char *desc, float x, float y, float width, int lines);
+#endif
 static void bill_btn(float x, float y, float w, int play, int on, float a) {
   float h = 66; /* as the bar: the focused one light with dark words, the other grey (no ring) */
+#if SB_REMOTE_PAD
+  const char *parts[] = {T(play ? "Play" : "More info"), play ? "play.fill" : "info.circle", on ? "1" : "0", "0", "0"};
+  if (mp_detail_block(MP_VIEW_ACTION, x, y, w, h, parts, 5, 0, 0))
+    return;
+#endif
   gfx_rrect(x, y, w, h, h / 2, on ? RGBA(0xe5, 0xe5, 0xe5, (int)(255 * a)) : RGBA(0x6d, 0x6d, 0x70, (int)(178 * a)));
   uint32_t ink = on ? RGBA(0x14, 0x14, 0x14, (int)(255 * a)) : WHITE_A((int)(255 * a));
   (void)play;
@@ -2358,11 +2366,22 @@ static void bill_draw(Board *b) {
     float my = by - 30 - 34;
     gfx_opacity_push(ha);
     int dk = logo_dark(v->logo), lf = logo_fit(v->logo, 560, 160, &lw, &lh, &lt); /* (asked for either way) */
-    if (dk == 0 && lf)
-      gfx_image(lt, rtl ? x - lw : x, my - 26 - lh, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v)), 0, 0, 1, 1);
-    else if (dk == 1 && !v->wait)
-      text_draw_wrapped(v->name, x, my - 26 - 2 * 80, 900, 2, 76, 700, WHITE_A(255), -1.2f, align, 80);
-    meta_draw_p(&hl->mp, x, my, WHITE_A(235), align);
+#if SB_REMOTE_PAD
+    if (mp_scene_visible() && !rtl) {
+      if (dk == 0 && lf)
+        mp_detail_block(MP_VIEW_ARTWORK, x, my - 26 - lh, lw, lh, NULL, 0, lt, b->logoIn.v);
+      else if (dk == 1 && !v->wait)
+        mp_detail_block(MP_VIEW_TITLE, x, my - 186, 900, 160, (const char *[]){v->name}, 1, 0, 0);
+      tv_summary(&hl->mp, "", x, my, 1180, 0);
+    } else
+#endif
+    {
+      if (dk == 0 && lf)
+        gfx_image(lt, rtl ? x - lw : x, my - 26 - lh, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v)), 0, 0, 1, 1);
+      else if (dk == 1 && !v->wait)
+        text_draw_wrapped(v->name, x, my - 26 - 2 * 80, 900, 2, 76, 700, WHITE_A(255), -1.2f, align, 80);
+      meta_draw_p(&hl->mp, x, my, WHITE_A(235), align);
+    }
     gfx_opacity_pop();
   }
   int f = spotOn(b) && !topNav.active;
@@ -2373,7 +2392,7 @@ static void bill_draw(Board *b) {
     hit_act(X, Y, W, H, bill_open, 0, 0);
     float px = rtl ? x - pw : x, mx = rtl ? x - pw - 18 - mw : x + pw + 18;
     hit_control(f && !b->billBtn, T("Play"), px, by, pw, 66, bill_focus, NULL, 0, 0);
-    hit_control(f && b->billBtn, NULL, mx, by, mw, 66, bill_focus, NULL, 1, 0);
+    hit_control(f && b->billBtn, T("More info"), mx, by, mw, 66, bill_focus, NULL, 1, 0);
   }
 #endif
   if (rtl) {
@@ -2971,12 +2990,23 @@ static void offline_draw(Board *b, float y) {
   float cy = y + 70 < SB_H * 0.36f ? SB_H * 0.36f : y + 70;
   if (cy > SB_H - 330)
     cy = SB_H - 330;
-  text_draw(T("No connection"), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
-  text_draw_wrapped(retrying ? "" : offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
-                    ALIGN_CENTER, 40);
+#if SB_REMOTE_PAD
+  if (!mp_detail_block(MP_VIEW_NOTICE, 48, cy, SB_W - 96, 180,
+                       (const char *[]){T("No connection"), retrying ? "" : offline_reason(why), "wifi.slash"}, 3, 0, retrying))
+#endif
+  {
+    text_draw(T("No connection"), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
+    text_draw_wrapped(retrying ? "" : offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
+                      ALIGN_CENTER, 40);
+  }
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
   float bw = text_width(lbl, 30, 600, 0) + 96, bh = 72, bx = (SB_W - bw) / 2, by = cy + 196;
-  hit_add(bx, by, bw, bh, offline_focus, offline_click, 0, 0);
+  hit_control(b->errOn, lbl, bx, by, bw, bh, offline_focus, offline_click, 0, 0);
+#if SB_REMOTE_PAD
+  if (mp_detail_block(MP_VIEW_ACTION, bx, by, bw, bh,
+                      (const char *[]){lbl, "arrow.clockwise", b->errOn ? "1" : "0", "0", "0"}, 5, 0, 0))
+    return;
+#endif
   gfx_rrect(bx, by, bw, bh, bh / 2, b->errOn ? WHITE_A(240) : WHITE_A(36));
   text_draw(lbl, SB_W / 2, by + (bh - text_line_height(30)) / 2, 30, 600, b->errOn ? BLACK_A(230) : WHITE_A(210), 0, bw,
             ALIGN_CENTER);
@@ -4683,6 +4713,10 @@ static void board_draw(void) {
   }
   if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0) {
     if (live_nothing(b))
+#if SB_REMOTE_PAD
+      if (!mp_detail_block(MP_VIEW_NOTICE, 48, SB_H / 2 - 120, SB_W - 96, 240,
+                           (const char *[]){T("No live channels"), "", "tv"}, 3, 0, 0))
+#endif
       text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
   }
   float top = lay0(b) ? b->topY.v : ROWS_TOP;

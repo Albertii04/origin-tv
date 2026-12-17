@@ -811,6 +811,12 @@ static int chipOn(int i) {
 /* the tab a page belongs to: a collection tile's page is the Catalogue's, the other pages under a tab are counted as
    Home's */
 static Scr tab_scr(void) {
+#if SB_REMOTE_PAD
+  if (SCR == SCR_DETAIL || SCR == SCR_SIM || SCR == SCR_CAT)
+    for (int i = nback - 1; i >= 0; --i)
+      if (app_is_board(backStack[i]))
+        return backStack[i];
+#endif
   return SCR == SCR_DETAIL || SCR == SCR_SIM || SCR == SCR_CAT ? SCR_HOME : SCR;
 }
 static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
@@ -934,12 +940,21 @@ void topnav_switch(int i) {
   if (i == NAV_SEARCH && SCR != SCR_SEARCH)
     search_set_live_only(bodyLive); /* the green key comes in here: same rule as the bar's Search and the phone tab */
   i = i < 0 ? 0 : i > NAV_SET ? NAV_SET : i;
+#if SB_REMOTE_PAD
+  // Several tabs share SCR_DISC. Selecting the new board changes tab_scr()
+  // immediately, so remember where the transition started before switching.
+  int fromTab = tab_of(tab_scr());
+#endif
   if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE)
     board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : i == NAV_LIVE ? 5 : 3); /* a board per tab */
   if (i == topNav.idx && (app_is_board(SCR) || SCR == SCR_SEARCH || SCR == SCR_SET) && tab_of(tab_scr()) == i)
     return;
   {
+#if SB_REMOTE_PAD
+    int cs = fromTab;
+#else
     int cs = tab_of(tab_scr());
+#endif
     if (i == NAV_SEARCH || i == NAV_SET) {
       navf.kind = NAV_ZOOM;
       navf.x = topNav.chipX[i] + topNav.chipW[i] / 2;
@@ -1142,6 +1157,34 @@ void app_profile_pic(float x, float y, float D, float r) {
   gfx_rrect(x, y, D, D, r, RGB(0x3a, 0x3a, 0x44));
   initial_draw(sb_user_email(), x + D / 2, y + D / 2, D);
 }
+#if SB_REMOTE_PAD
+// Focus can skip a tab (VoiceOver or a fast swipe). Commit the actual
+// destination, and defer loading until the same dwell used by the remote.
+void tv_nav_target(int i, int activate) {
+  if (!topNav.active || app_overlay || player_open() || !app_splash_done)
+    return;
+  app_touch();
+  if (mpgc_in_provider()) {
+    mpgc_header_focus(i, 0);
+    if (activate)
+      mpgc_header_key(K_OK);
+    return;
+  }
+  if (i < 0 || i > NAV_SET || (i != NAV_SET && !chipOn(i)))
+    return;
+  if (topNav.idx != i) {
+    topnav_flush(1);
+    topNav.idx = i;
+    topnav_paint();
+    if (i != NAV_SET && i != NAV_SEARCH) {
+      topNav.want = i;
+      topNav.swAt = NOW + 0.15;
+    }
+  }
+  if (activate)
+    topnav_key(K_OK);
+}
+#endif
 static void caret_draw(float x, float cy, uint32_t c) {
   float px[4] = { x, x + 12, x + 6, x + 6 }, py[4] = { cy - 3.5f, cy - 3.5f, cy + 3.5f, cy + 3.5f };
   uint32_t cc[4] = { c, c, c, c };
@@ -1195,17 +1238,14 @@ void topnav_draw(void) {
   float nx = nudge_x(&topNav.nudge), ny = nudge_y(&topNav.nudge);
   if (!signin) {
 #if SB_REMOTE_PAD
-    MPTab tabs[NAV_LIB + 1];
-    int count = 0, focused = -1;
-    for (int i = 0; i <= NAV_LIB; i++) {
-      if (!chipOn(i))
-        continue;
-      if (chipFocused(i))
-        focused = count;
-      tabs[count++] = (MPTab){ i == NAV_SEARCH ? "" : chipLabel(i), i == NAV_SEARCH ? "magnifyingglass" : "",
-                               topNav.chipX[i], topNav.chipW[i], chipCur(i) && !topNav.active };
-    }
-    if (!mp_tabs(BAR_Y - BAR_H / 2, BAR_H, tabs, count, focused))
+    if (mp_scene_visible()) {
+      mp_destination(NAV_SET, T("Profiles"), "", topNav.chipX[NAV_SET] - 6, PIC_D + 12, 0,
+                     topNav.active && topNav.idx == NAV_SET, 1);
+      for (int i = 0; i <= NAV_LIB; ++i)
+        if (chipOn(i))
+          mp_destination(i, i == NAV_SEARCH ? T("Search") : chipLabel(i), i == NAV_SEARCH ? "magnifyingglass" : "",
+                         topNav.chipX[i], topNav.chipW[i], chipCur(i), chipFocused(i), 0);
+    } else
 #endif
     {
       /* the page you are on: a dark grey pill */
@@ -1267,18 +1307,23 @@ void topnav_draw(void) {
     float px = topNav.chipX[NAV_SET], py = BAR_Y - PIC_D / 2, nk = update_dot_hide();
     update_pill_draw(px - 14);
     float pk = profpanel_k(); /* the menu out: its card holds the picture */
+#if SB_REMOTE_PAD
+    if (mp_scene_visible()) {
+      NvProfile profile;
+      int guest = !sb_signed_in() && !rtl;
+      mp_account("", 0, 0, guest);
+      if (prof_current() && pk < 0.001f)
+        for (int i = 0; i < prof_count(); ++i)
+          if (prof_get(i, &profile) && profile.index == prof_current()) {
+            GLuint art = *profile.avatar ? img_get_shaped(profile.avatar, (int)PIC_D, (int)PIC_D, 8, 1) : 0;
+            mp_account(profile.name, profile.color, art, guest);
+            break;
+          }
+    } else
+#endif
     if (pk < 0.001f)
       app_profile_pic(px, py, PIC_D, 8);
-#if SB_REMOTE_PAD
-    if (!sb_signed_in() && !rtl)
-      text_draw("Vincular Stremio", px + PIC_D + 24, BAR_Y - text_line_height(23) / 2, 23, 500, WHITE_A(215), 0,
-                236, ALIGN_LEFT);
-#endif
-    if (app_ptr_over(rtl ? px - 34 : px, BAR_Y - 30, PIC_D + 34, BAR_H)
-#if SB_REMOTE_PAD
-        || (topNav.active && topNav.idx == NAV_SET)
-#endif
-        )
+    if (app_ptr_over(rtl ? px - 34 : px, BAR_Y - 30, PIC_D + 34, BAR_H))
       gfx_ring(px - 4, py - 4, PIC_D + 8, PIC_D + 8, 12, 2, WHITE_A(204));
     if (nk < 0.999f && pk < 0.999f) {
       gfx_opacity_push((1 - nk) * (1 - pk));
@@ -1721,6 +1766,20 @@ void app_go(Scr s, const void *params, int noStack) {
     colorFromSet = 1;
   } /* where Settings / Search were opened from */
   xoutT.on = 0;
+#if SB_REMOTE_PAD
+  int nativePage = app_splash_done && mp_scene_visible();
+  if (nativePage) {
+    // SwiftUI retains the departing page until the transition completes.
+    // Avoid a second transform and outgoing hit regions from the shared renderer.
+    xin.on = xmvT.on = 0;
+    if (old != s || navf.kind == NAV_SLIDE) {
+      int move = old == SCR_LOGIN || s == SCR_LOGIN ? -1 :
+                 navf.kind == NAV_SLIDE ? (navf.dx > 0 ? 3 : 4) :
+                 navf.kind == NAV_BACKZ ? 2 : navf.kind == NAV_ZOOM ? 1 : 0;
+      mp_navigate(move, navf.x, navf.y);
+    }
+  } else
+#endif
   if (old != s && app_splash_done && navf.kind == NAV_BACKZ && screens[old] && screens[old]->out) {
     xoutScr = old;
     timer_start(&xoutT, XOUT_DUR);
@@ -1729,6 +1788,11 @@ void app_go(Scr s, const void *params, int noStack) {
   /* every switch is a hand-over (no screen pops in), signing out to the sign-in page too; Home and Discover share one
      layer and hand over on their own; signing in restarts behind the start screen */
   int xf = app_splash_done && old != s && old != SCR_LOGIN && !shared;
+#if SB_REMOTE_PAD
+  if (nativePage)
+    xf = 0;
+  else
+#endif
   {
     int tab =
         (old == SCR_HOME || old == SCR_DISC || old == SCR_LIB) && (s == SCR_HOME || s == SCR_DISC || s == SCR_LIB);

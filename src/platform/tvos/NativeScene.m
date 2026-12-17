@@ -136,7 +136,19 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
 @property (nonatomic, copy) NSString *faceKey;
 @end
 
+@interface MPNavigationController : UIViewController
+- (void)show:(UIView *)page movement:(NSInteger)movement origin:(CGPoint)origin;
+- (void)update:(NSArray *)items
+      identity:(NSArray *)identity
+     selection:(NSInteger)selection
+      provider:(BOOL)provider
+       enabled:(BOOL)enabled
+       command:(void (^)(int32_t, int32_t))command;
+@end
 @interface MPStage : UIViewController
+@property (nonatomic, strong) MPNavigationController *navigationHost;
+@property (nonatomic, strong) UIView *page;
+@property (nonatomic, assign) BOOL navigating;
 @property (nonatomic, strong) NSMutableArray<MPFocusButton *> *controls;
 @property (nonatomic, strong) NSMutableArray *pool;
 @property (nonatomic, strong) UIView *poster;
@@ -185,6 +197,31 @@ static Target targets[256];
 static int targetCount;
 int mp_scene_visible(void) { return stage && canvas && !canvas.hidden; }
 static BOOL drawing(void) { return recording && !gfx_in_target(); }
+
+static BOOL routePending;
+static NSInteger routeMotion;
+static CGPoint routeOrigin;
+static NSMutableArray *destinations;
+static NSInteger destination;
+static NSArray *previousMenu, *identity;
+void mp_brand(UIImage *logo) { identity = @[ logo ?: NSNull.null, @"", @0, @NO ]; }
+void mp_account(const char *name, unsigned color, unsigned texture, int guest) {
+  MPBitmap *bitmap = texture ? textures[@(texture)] : nil;
+  identity = @[ bitmap ? photo(bitmap) : NSNull.null, @(name ?: ""), @(color), @(!!guest) ];
+}
+void mp_navigate(int movement, float x, float y) {
+  routePending = YES;
+  routeMotion = movement;
+  routeOrigin = CGPointMake(x, y);
+}
+void mp_destination(int i, const char *label, const char *symbol, float x, float width, int current, int focused,
+                    int profile) {
+  if (!drawing())
+    return;
+  if (focused)
+    destination = i;
+  [destinations addObject:@[ @(i), @(label ?: ""), @(symbol ?: ""), @(x), @(width), @(!!current), @(!!profile) ]];
+}
 static CGRect frame(float x, float y, float w, float h) {
   float r = x + w, b = y + h;
   gfx_xform_point(&x, &y);
@@ -237,7 +274,7 @@ void mp_poster_begin(void) {
     UIMotionEffectGroup *effect = [UIMotionEffectGroup new];
     effect.motionEffects = @[ x, y ];
     [group addMotionEffect:effect];
-    [stage.view addSubview:group];
+    [stage.page addSubview:group];
     stage.poster = group;
   }
   stage.poster.layer.zPosition = nodeCount;
@@ -264,7 +301,7 @@ static UIView *part(Class cls, CGRect rect, float opacity) {
       [pool addObject:v];
     v.layer.zPosition = nodeCount;
   }
-  UIView *container = inPreview ? previewSlot : groupingPoster ? stage.poster : stage.view;
+  UIView *container = inPreview ? previewSlot : groupingPoster ? stage.poster : stage.page;
   if (v.superview != container)
     [container addSubview:v];
   nodeCount++;
@@ -320,6 +357,24 @@ void mp_dock(float x, float y, float w, float h) {
     dock.layer.borderColor = [UIColor colorWithWhite:1 alpha:.16].CGColor;
     dock.contentView.backgroundColor = [UIColor colorWithWhite:1 alpha:.075];
   }
+}
+// Keep only the two source photos used during a screensaver dissolve.
+// Offscreen GPU targets are not images that SwiftUI can present.
+static UIImage *ambientPhotos[2];
+int mp_ambient_store(int slot, unsigned texture) {
+  if (slot < 0 || slot > 1)
+    return 0;
+  MPBitmap *bitmap = texture ? textures[@(texture)] : nil;
+  ambientPhotos[slot] = bitmap ? photo(bitmap) : nil;
+  return ambientPhotos[slot] != nil;
+}
+int mp_ambient_draw(int slot, float x, float y, float w, float h, float opacity) {
+  if (!drawing() || slot < 0 || slot > 1 || !ambientPhotos[slot])
+    return 0;
+  CGRect box = UIAccessibilityIsReduceMotionEnabled() ? stage.view.bounds : frame(x, y, w, h);
+  MPMediaBlock *art = (MPMediaBlock *)part(MPMediaBlock.class, box, opacity * gfx_opacity_now());
+  [art display:MP_VIEW_BACKDROP parts:@[] artwork:ambientPhotos[slot] value:0];
+  return 1;
 }
 int mp_material(float x, float y, float w, float h, float radius) {
   if (!drawing())
@@ -682,7 +737,10 @@ int mp_detail_block(int kind, float x, float y, float width, float height, const
     [parts addObject:mpString(fields[i])];
   MPBitmap *bitmap = texture ? textures[@(texture)] : nil;
   v.layer.cornerRadius = 0;
-  [v display:kind parts:parts artwork:bitmap ? photo(bitmap) : nil value:value];
+  UIImage *image = nil;
+  if (bitmap)
+    image = bitmap->channels == 1 ? symbol(bitmap, CGRectMake(0, 0, 1, 1)) : photo(bitmap);
+  [v display:kind parts:parts artwork:image value:value];
   return 1;
 }
 
@@ -709,13 +767,11 @@ void mp_program(UIImage *background, NSArray *fields, BOOL focused, float x, flo
   v.layer.cornerRadius = 0;
   [v display:MP_VIEW_PROGRAM parts:fields artwork:background value:focused];
 }
-void mp_provider_tile(UIImage *photo, NSString *name, BOOL chosen, BOOL focused, float x, float y, float w, float h) {
+void mp_filter_tile(NSString *name, BOOL chosen, BOOL focused, float x, float y, float w, float h) {
   if (!drawing())
     return;
   MPMediaBlock *v = (MPMediaBlock *)part(MPMediaBlock.class, frame(x, y, w, h), gfx_opacity_now());
-  v.layer.cornerRadius = 19;
-  v.clipsToBounds = YES;
-  [v display:MP_VIEW_PROVIDER parts:@[ name ?: @"", chosen ? @"1" : @"0" ] artwork:photo value:focused];
+  [v display:MP_VIEW_FILTER parts:@[ name ?: @"", chosen ? @"1" : @"0" ] artwork:nil value:focused];
 }
 
 static MPSheetController *sheet;
@@ -919,8 +975,13 @@ static void finishTimeline(void) {
   pan.allowedTouchTypes = @[ @(UITouchTypeIndirect) ];
   pan.delegate = pan;
   [self.view addGestureRecognizer:pan];
-  _controls = [NSMutableArray array];
-  _pool = [NSMutableArray array];
+  _navigationHost = [MPNavigationController new];
+  [self addChildViewController:_navigationHost];
+  _navigationHost.view.frame = self.view.bounds;
+  _navigationHost.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _navigationHost.view.backgroundColor = UIColor.clearColor;
+  [self.view addSubview:_navigationHost.view];
+  [_navigationHost didMoveToParentViewController:self];
   self.view.backgroundColor = UIColor.clearColor;
   self.view.opaque = NO;
   self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -929,11 +990,58 @@ static void finishTimeline(void) {
                                              name:UIFocusMovementDidFailNotification
                                            object:nil];
 }
+- (void)beginPage {
+  if (_pressed) {
+    int key = _pressed;
+    _pressed = 0;
+    app_key(key, 0, 0);
+  }
+  _synchronizing = YES;
+  _page = [[UIView alloc] initWithFrame:self.view.bounds];
+  _controls = [NSMutableArray array];
+  _pool = [NSMutableArray array];
+  _poster = nil;
+  _preferred = nil;
+  [_navigationHost show:_page movement:routeMotion origin:routeOrigin];
+  _synchronizing = NO;
+  routePending = NO;
+}
+- (void)updateNavigation {
+  BOOL provider = mpgc_in_provider();
+  BOOL active = topNav.active && destination >= 0 && !sheet && !preferences && !optionFrame && !app_overlay &&
+                !player_open() && !saver_covers() && !systemTyping;
+  NSArray *items = player_open() || saver_covers() || preferences || optionFrame ? @[] : destinations;
+  NSArray *state = @[ items, identity, @(destination), @(provider), @(active) ];
+  if ([state isEqual:previousMenu])
+    return;
+  previousMenu = state;
+  BOOL changed = _navigating != active;
+  _navigating = active;
+  _page.userInteractionEnabled = !active;
+  [_navigationHost update:items
+                 identity:identity
+                selection:destination
+                 provider:provider
+                  enabled:active
+                  command:^(int32_t command, int32_t item) {
+                    if (!stage.navigating || stage.presentedViewController || systemTyping || app_overlay ||
+                        !topNav.active || provider != mpgc_in_provider())
+                      return;
+                    if (command < 2)
+                      tv_nav_target(item, command);
+                    else
+                      step(command == 2 ? K_DOWN : command == 4 ? K_PLAYPAUSE : K_BACK);
+                  }];
+  if (changed)
+    [self setNeedsFocusUpdate];
+}
 - (NSArray *)preferredFocusEnvironments {
   if (sheet)
     return @[ sheet ];
   if (preferences)
     return @[ preferences ];
+  if (_navigating)
+    return @[ _navigationHost ];
   return _preferred ? @[ _preferred ] : [super preferredFocusEnvironments];
 }
 - (void)boundary:(NSNotification *)note {
@@ -994,7 +1102,7 @@ static void finishTimeline(void) {
     button.isAccessibilityElement = YES;
     button.accessibilityTraits = UIAccessibilityTraitButton;
     button.backgroundColor = UIColor.clearColor;
-    [self.view addSubview:button];
+    [self.page addSubview:button];
     [_controls addObject:button];
   }
   button.hidden = NO;
@@ -1051,6 +1159,7 @@ static void finishTimeline(void) {
   BOOL creatingSettings = settingsPage && !preferences;
   commitPreferences(self);
   commitSheet(self);
+  [self updateNavigation];
   MPFocusButton *old = _preferred;
   _preferred = nil;
   for (MPFocusButton *b in _controls)
@@ -1070,7 +1179,7 @@ static void finishTimeline(void) {
   } else if (!sheet && !preferences && !saver_covers()) {
     for (int i = optionFrame ? 0 : modalStart; i < hit_count(); i++) {
       const Hit *hit = mp_hit(i);
-      if (!hit || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
+      if (!hit || hit->nav || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
         continue;
       BOOL active = hit->nav && topNav.active && topNav.idx == hit->a;
       NSString *name = nil;
@@ -1163,9 +1272,6 @@ static void finishTimeline(void) {
           art.image = photo;
         art.layer.contentsRect = v.layer.contentsRect;
         art.layer.cornerRadius = v.layer.cornerRadius;
-        BOOL brand = v.layer.cornerRadius == 19 && [v isKindOfClass:MPMediaBlock.class];
-        art.layer.borderWidth = brand && b.selectedByModel ? 5 : 0;
-        art.layer.borderColor = UIColor.whiteColor.CGColor;
         art.clipsToBounds = v.clipsToBounds;
         v.hidden = YES;
         b.layer.zPosition = j + .2;
@@ -1178,7 +1284,7 @@ static void finishTimeline(void) {
       art.image = nil;
     }
   }
-  if (sheet)
+  if (sheet || _navigating)
     return;
   if (preferences) {
     if (creatingSettings)
@@ -1217,6 +1323,9 @@ void mp_scene_stop(void) {
   [timeline.view removeFromSuperview];
   [timeline removeFromParentViewController];
   timeline = nil;
+  previousMenu = destinations = identity = nil;
+  ambientPhotos[0] = ambientPhotos[1] = nil;
+  routePending = NO;
   canvas.hidden = YES;
   canvas.rootViewController = nil;
   canvas = nil;
@@ -1243,6 +1352,13 @@ void mp_scene_begin(void) {
     [canvas makeKeyAndVisible];
     remote_pad_reset();
   }
+  if (!stage.page || routePending) {
+    [stage beginPage];
+    previousMenu = nil;
+  }
+  identity = @[];
+  destinations = [NSMutableArray array];
+  destination = -1;
   stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
   groupingPoster = inPreview = NO;
   settingsPage = nil;

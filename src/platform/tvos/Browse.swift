@@ -1,7 +1,6 @@
 import SwiftUI
 
-// The same tab strip presents the main destinations and the provider actions.
-// Widths are shared with the tvOS focus guides, including localized labels.
+// Library filters use the same positions as their tvOS focus targets.
 struct BrowseTabs: View {
     let parts: [String]
     let selection: Int
@@ -92,33 +91,95 @@ struct PosterCaption: View {
     }
 }
 
-struct ProviderTile: View {
+struct GuideFilter: View {
     let parts: [String]
-    let artwork: UIImage?
     let focused: Bool
     var body: some View {
         ZStack {
-            if let artwork {
-                Image(uiImage: artwork).resizable().scaledToFill()
-            } else {
-                Color(white: focused ? 0.96 : 0.16)
-                Text(parts[0]).font(.system(size: 26, weight: .semibold))
-                    .lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 12)
-                    .foregroundStyle(focused ? Color.black : Color.white)
-                if parts[1] == "1" {
-                    VStack {
-                        Spacer()
-                        Capsule().fill(focused ? Color.blue : Color.cyan).frame(width: 52, height: 5)
-                    }.padding(.bottom, 6)
-                }
+            Color(white: focused ? 0.96 : 0.16)
+            Text(parts[0]).font(.system(size: 26, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 12)
+                .foregroundStyle(focused ? Color.black : Color.white)
+            if parts[1] == "1" {
+                VStack {
+                    Spacer()
+                    Capsule().fill(focused ? Color.blue : Color.cyan).frame(width: 52, height: 5)
+                }.padding(.bottom, 6)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay {
-            if artwork != nil && focused {
-                RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white, lineWidth: 5)
+    }
+}
+
+struct BrowseNotice: View {
+    let parts: [String]
+    let loading: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if loading {
+                ProgressView().controlSize(.large)
+            } else {
+                if !parts[2].isEmpty {
+                    Image(systemName: parts[2]).font(.system(size: 42, weight: .medium))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                Text(parts[0]).font(.system(size: 35, weight: .semibold)).lineLimit(2)
+                if !parts[1].isEmpty {
+                    Text(parts[1]).font(.system(size: 27)).foregroundStyle(.secondary).lineLimit(3)
+                }
             }
         }
+        .multilineTextAlignment(.center).minimumScaleFactor(0.75)
+        .frame(maxWidth: 1050).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AmbientClock: View {
+    let parts: [String]
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("\(parts[0]):\(parts[1])").font(.system(size: 88)).monospacedDigit()
+            Text(parts[2]).font(.system(size: 24)).foregroundStyle(.secondary)
+        }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children: .combine)
+    }
+}
+
+struct AmbientTitle: View {
+    let parts: [String]
+    let logo: UIImage?
+    let trailing: Bool
+    var body: some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 18) {
+            if let logo {
+                Image(uiImage: logo).resizable().scaledToFit()
+                    .frame(maxWidth: 460, maxHeight: 150, alignment: trailing ? .trailing : .leading)
+                    .accessibilityLabel(parts[0])
+            } else {
+                Text(parts[0]).font(.system(size: 64, weight: .bold)).lineLimit(2).minimumScaleFactor(0.75)
+            }
+            Text(parts[1]).font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: trailing ? .bottomTrailing : .bottomLeading)
+    }
+}
+
+struct AmbientBackdrop: View {
+    let photo: UIImage
+    var body: some View {
+        GeometryReader { geo in
+            Image(uiImage: photo).resizable().scaledToFill()
+                .frame(width: geo.size.width, height: geo.size.height).clipped()
+                .overlay {
+                    LinearGradient(
+                        colors: [.black.opacity(0.18), .black.opacity(0.08), .black.opacity(0.82)],
+                        startPoint: .top, endPoint: .bottom)
+                    LinearGradient(
+                        colors: [.black.opacity(0.4), .clear, .black.opacity(0.18)],
+                        startPoint: .leading, endPoint: .trailing)
+                }
+        }.accessibilityHidden(true)
     }
 }

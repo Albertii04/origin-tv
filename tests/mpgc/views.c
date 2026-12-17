@@ -5,6 +5,14 @@
 
 int main(void) {
   assert(mp_valid_view(MP_VIEW_INFO, 3));
+  assert(mp_valid_view(MP_VIEW_CLOCK, 3));
+  assert(mp_valid_view(MP_VIEW_BACKDROP, 0));
+  assert(mp_valid_view(MP_VIEW_NOTICE, 3));
+  assert(mp_valid_view(MP_VIEW_AMBIENT, 2));
+  assert(mp_valid_view(MP_VIEW_QR, 0));
+  assert(!mp_valid_view(MP_VIEW_QR, 1));
+  assert(mp_valid_view(MP_VIEW_LINK, 4));
+  assert(!mp_valid_view(MP_VIEW_LINK, 3));
   assert(mp_valid_view(MP_VIEW_ARTWORK, 0));
   assert(mp_valid_view(MP_VIEW_PROGRAM, 10));
   assert(mp_valid_view(MP_VIEW_SOURCE, 2));

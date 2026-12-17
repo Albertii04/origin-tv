@@ -9,74 +9,14 @@
 #import <UIKit/UIKit.h>
 extern UIViewController *mp_presenter(void);
 
-@interface MPResultCell : UICollectionViewCell
-@property (nonatomic, strong) UIImageView *art;
-@property (nonatomic, strong) UILabel *label;
-@property (nonatomic, strong) NSURLSessionDataTask *download;
-@end
-@implementation MPResultCell
-- (instancetype)initWithFrame:(CGRect)frame {
-  if ((self = [super initWithFrame:frame])) {
-    self.isAccessibilityElement = YES;
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    _art = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 208, 302)];
-    _art.adjustsImageWhenAncestorFocused = YES;
-    _art.contentMode = UIViewContentModeScaleAspectFill;
-    _art.clipsToBounds = YES;
-    _art.layer.cornerRadius = 15;
-    _art.layer.cornerCurve = kCACornerCurveContinuous;
-    _art.backgroundColor = [UIColor colorWithWhite:1 alpha:.12];
-    [self.contentView addSubview:_art];
-    _label = [[UILabel alloc] initWithFrame:CGRectMake(-5, 323, 218, 64)];
-    _label.font = [UIFont systemFontOfSize:24 weight:UIFontWeightMedium];
-    _label.numberOfLines = 2;
-    _label.textAlignment = NSTextAlignmentCenter;
-    [self.contentView addSubview:_label];
-  }
-  return self;
-}
-- (void)prepareForReuse {
-  [super prepareForReuse];
-  [_download cancel];
-  _download = nil;
-  _art.image = nil;
-}
-- (void)configure:(NSDictionary *)entry {
-  NSString *title = entry[@"name"] ?: @"";
-  BOOL channel = entry[@"sources"] != nil || [entry[@"type"] isEqual:@"tv"];
-  if ([entry[@"station"] length])
-    title = [title stringByAppendingFormat:@" · %@", entry[@"station"]];
-  _label.text = title;
-  self.accessibilityLabel = title;
-  _art.contentMode = UIViewContentModeCenter;
-  _art.image = [UIImage systemImageNamed:channel ? @"tv" : @"film"];
-  NSURL *url = [NSURL URLWithString:entry[@"poster"] ?: entry[@"logo"] ?: @""];
-  if (![url.scheme.lowercaseString isEqual:@"https"])
-    return;
-  __weak MPResultCell *weakSelf = self;
-  _download = [NSURLSession.sharedSession dataTaskWithURL:url
-                                        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                                          if (error || !data.length)
-                                            return;
-                                          UIImage *image = [UIImage imageWithData:data];
-                                          if (!image)
-                                            return;
-                                          dispatch_async(dispatch_get_main_queue(), ^{
-                                            MPResultCell *cell = weakSelf;
-                                            if (![cell.download.originalRequest.URL isEqual:url])
-                                              return;
-                                            cell.art.contentMode = channel ? UIViewContentModeScaleAspectFit
-                                                                           : UIViewContentModeScaleAspectFill;
-                                            cell.art.image = image;
-                                          });
-                                        }];
-  [_download resume];
-}
+@interface MPResultGridController : UIViewController
+- (void)display:(NSArray *)rows status:(NSString *)status reset:(BOOL)reset select:(void (^)(NSDictionary *))select;
 @end
 
-@interface MPResults : UIViewController <UISearchResultsUpdating, UICollectionViewDataSource, UICollectionViewDelegate>
-@property (nonatomic, strong) UICollectionView *grid;
-@property (nonatomic, strong) UILabel *status;
+@interface MPResults : UIViewController <UISearchResultsUpdating>
+@property (nonatomic, strong) MPResultGridController *grid;
+@property (nonatomic, copy) NSString *status;
+@property (nonatomic, assign) BOOL reset;
 @property (nonatomic, copy) NSArray *items;
 @property (nonatomic, copy) NSString *query;
 @property (nonatomic, copy) MPFindSource source;
@@ -94,38 +34,12 @@ void mpgc_search_from(int tab) { initialScope = tab == NAV_MOVIES ? 1 : tab == N
 @implementation MPResults
 - (void)viewDidLoad {
   [super viewDidLoad];
-  UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
-  layout.itemSize = CGSizeMake(208, 390);
-  layout.minimumInteritemSpacing = 32;
-  layout.minimumLineSpacing = 44;
-  layout.sectionInset = UIEdgeInsetsMake(46, 45, 54, 45);
-  _grid = [[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:layout];
-  _grid.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-  _grid.backgroundColor = UIColor.clearColor;
-  [_grid registerClass:MPResultCell.class forCellWithReuseIdentifier:@"poster"];
-  _grid.dataSource = self;
-  _grid.delegate = self;
-  [self.view addSubview:_grid];
-  _status = [[UILabel alloc] initWithFrame:CGRectMake(0, 54, self.view.bounds.size.width, 60)];
-  _status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-  _status.font = [UIFont systemFontOfSize:30 weight:UIFontWeightMedium];
-  _status.textColor = UIColor.secondaryLabelColor;
-  _status.textAlignment = NSTextAlignmentCenter;
-  [self.view addSubview:_status];
-}
-- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
-  return _items.count;
-}
-- (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
-  MPResultCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"poster" forIndexPath:path];
-  [cell configure:_items[path.item]];
-  return cell;
-}
-- (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)path {
-  if (_picked || path.item >= _items.count)
-    return;
-  _picked = _items[path.item];
-  [host dismissViewControllerAnimated:YES completion:nil];
+  _grid = [MPResultGridController new];
+  [self addChildViewController:_grid];
+  _grid.view.frame = self.view.bounds;
+  _grid.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [self.view addSubview:_grid.view];
+  [_grid didMoveToParentViewController:self];
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)controller {
   NSString *q = [controller.searchBar.text ?: @""
@@ -145,8 +59,7 @@ void mpgc_search_from(int tab) { initialScope = tab == NAV_MOVIES ? 1 : tab == N
       search_set_query(q.UTF8String);
   }
   _items = @[];
-  [_grid reloadData];
-  [_grid setContentOffset:CGPointZero animated:NO];
+  _reset = YES;
   [self refresh];
 }
 - (void)refresh {
@@ -160,11 +73,12 @@ void mpgc_search_from(int tab) { initialScope = tab == NAV_MOVIES ? 1 : tab == N
   if (app_now() < _nextRefresh)
     return;
   _nextRefresh = app_now() + .18;
+  BOOL changed = _reset;
   if (_source) {
     NSArray *found = _source(_query);
     if (![_items isEqual:found]) {
       _items = found;
-      [_grid reloadData];
+      changed = YES;
     }
   } else {
     const ItemList *list = search_results();
@@ -187,19 +101,35 @@ void mpgc_search_from(int tab) { initialScope = tab == NAV_MOVIES ? 1 : tab == N
         [rows addObject:@{
           @"name" : @(it->name),
           @"type" : @(it->type),
+          @"id" : @(it->id),
           @"poster" : @(poster),
           @"item" : [NSData dataWithBytes:it length:sizeof *it]
         }];
       }];
       _items = rows;
-      [_grid reloadData];
+      changed = YES;
     }
   }
-  _status.text = _items.count                  ? nil
-                 : !_query.length              ? @"Escribe o usa el dictado"
-                 : !_source && search_busy()   ? @"Buscando…"
-                 : !_source && search_failed() ? @"No se pudo completar la búsqueda"
-                                               : @"Sin resultados";
+  NSString *status = _items.count                  ? @""
+                     : !_query.length              ? @"Escribe o usa el dictado"
+                     : !_source && search_busy()   ? @"Buscando…"
+                     : !_source && search_failed() ? @"No se pudo completar la búsqueda"
+                                                   : @"Sin resultados";
+  if (!changed && [status isEqual:_status])
+    return;
+  _status = status;
+  __weak MPResults *weakSelf = self;
+  [_grid display:_items ?: @[]
+          status:status
+           reset:_reset
+          select:^(NSDictionary *entry) {
+            MPResults *owner = weakSelf;
+            if (!owner || current != owner || owner.picked || ![owner.items containsObject:entry])
+              return;
+            owner.picked = entry;
+            [host dismissViewControllerAnimated:YES completion:nil];
+          }];
+  _reset = NO;
 }
 @end
 

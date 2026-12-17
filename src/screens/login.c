@@ -871,33 +871,39 @@ static void draw(void) {
     float qx = rtl ? bx + boxW - qrW : bx, qcx = qx + qrW / 2, y = by + (boxH - qrH) / 2;
     gfx_opacity_push(k1 < 0.004f ? 0.004f : k1);
     gfx_offset_push(0, 18 * (1 - k1));
-#if SB_PRECISE_POINTER_NAV
-    text_draw(T("Sign in"), qcx, y, 40, 700, WHITE_A(255), 0, qrW, ALIGN_CENTER);
-    y += h2 + 10;
-    int hover = app_ptr_over(qx, y, qrW, 54);
-    gfx_rrect(qx, y, qrW, 54, 12, WHITE_A(L.qrOk ? (hover ? 235 : 210) : 32));
-    text_draw(browser, qcx, y + (54 - text_line_height(26)) / 2, 26, 600,
-              L.qrOk ? INK : WHITE_A(160), 0, qrW - 20, ALIGN_CENTER);
-    if (L.qrOk) {
-      if (L.zone == 4)
-        gfx_ring(qx - 4, y - 4, qrW + 8, 62, 16, 2, WHITE_A(245));
-      hit_act(qx, y, qrW, 54, login_browser, 0, 0);
-    }
-    y += 76;
-#else
-    text_draw(T("Sign in with your phone"), qcx, y, 40, 700, WHITE_A(255), 0, qrW, ALIGN_CENTER);
-    y += h2 + 10;
+#if SB_REMOTE_PAD
+    const char *instructions[] = {T("Sign in with your phone"), T("Scan the code with your camera"), L.code, L.stat};
+    if (rtl || !mp_detail_block(MP_VIEW_LINK, qx, y, qrW, qrH + 160, instructions, 4, L.qrOk ? qr_mask(L.link) : 0, 0))
 #endif
-    text_draw(T("Scan the code with your camera"), qcx, y, 24, 400, WHITE_A(191), 0, qrW, ALIGN_CENTER);
-    y += text_line_height(24) + 26;
-    if (L.qrOk)
-      qr_draw(L.link, qcx - 150, y, 300, 18, 12);
-    else
-      gfx_rrect(qcx - 150, y, 300, 300, 18, WHITE_A(255));
-    y += 300 + 20;
-    text_draw(L.code, qcx + 4.5f, y, 46, 800, WHITE_A(255), 9, 0, ALIGN_CENTER);
-    y += text_line_height(46) + 14;
-    text_draw_wrapped(L.stat, qcx, y, qrW, 6, 24, 400, WHITE_A(191), 0, ALIGN_CENTER, 30);
+    {
+#if SB_PRECISE_POINTER_NAV
+      text_draw(T("Sign in"), qcx, y, 40, 700, WHITE_A(255), 0, qrW, ALIGN_CENTER);
+      y += h2 + 10;
+      int hover = app_ptr_over(qx, y, qrW, 54);
+      gfx_rrect(qx, y, qrW, 54, 12, WHITE_A(L.qrOk ? (hover ? 235 : 210) : 32));
+      text_draw(browser, qcx, y + (54 - text_line_height(26)) / 2, 26, 600,
+                L.qrOk ? INK : WHITE_A(160), 0, qrW - 20, ALIGN_CENTER);
+      if (L.qrOk) {
+        if (L.zone == 4)
+          gfx_ring(qx - 4, y - 4, qrW + 8, 62, 16, 2, WHITE_A(245));
+        hit_act(qx, y, qrW, 54, login_browser, 0, 0);
+      }
+      y += 76;
+#else
+      text_draw(T("Sign in with your phone"), qcx, y, 40, 700, WHITE_A(255), 0, qrW, ALIGN_CENTER);
+      y += h2 + 10;
+#endif
+      text_draw(T("Scan the code with your camera"), qcx, y, 24, 400, WHITE_A(191), 0, qrW, ALIGN_CENTER);
+      y += text_line_height(24) + 26;
+      if (L.qrOk)
+        qr_draw(L.link, qcx - 150, y, 300, 18, 12);
+      else
+        gfx_rrect(qcx - 150, y, 300, 300, 18, WHITE_A(255));
+      y += 300 + 20;
+      text_draw(L.code, qcx + 4.5f, y, 46, 800, WHITE_A(255), 9, 0, ALIGN_CENTER);
+      y += text_line_height(46) + 14;
+      text_draw_wrapped(L.stat, qcx, y, qrW, 6, 24, 400, WHITE_A(191), 0, ALIGN_CENTER, 30);
+    }
     gfx_offset_pop();
     gfx_opacity_pop();
     /* the divider */
@@ -907,7 +913,10 @@ static void draw(void) {
     y = by + (boxH - fH) / 2;
     gfx_opacity_push(k2 < 0.004f ? 0.004f : k2);
     gfx_offset_push(0, 18 * (1 - k2));
-    text_draw(T("Or use email"), rtl ? fx + fW : fx, y, 40, 700, WHITE_A(255), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+#if SB_REMOTE_PAD
+    if (rtl || !mp_detail_block(MP_VIEW_HEADING, fx, y, fW, h2, (const char *[]){T("Or use email"), "0"}, 2, 0, 40))
+#endif
+      text_draw(T("Or use email"), rtl ? fx + fW : fx, y, 40, 700, WHITE_A(255), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     y += h2 + 22;
     for (int f = 0; f < 2; f++) {
       int foc = L.zone == f;

@@ -57,3 +57,40 @@ struct AccountControl: View {
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
+
+struct ScanCode: View {
+    let code: UIImage
+    let inset: Double
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            Image(uiImage: code).renderingMode(.template).resizable().interpolation(.none)
+                .foregroundStyle(.black).padding(side * inset)
+                .background(.white, in: RoundedRectangle(cornerRadius: side * 0.06))
+        }.accessibilityHidden(true)
+    }
+}
+
+struct LinkInstructions: View {
+    let parts: [String]
+    let code: UIImage?
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(parts[0]).font(.system(size: 40, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text(parts[1]).font(.system(size: 24)).foregroundStyle(.secondary).padding(.top, 10)
+            Group {
+                if let code {
+                    ScanCode(code: code, inset: 0.065)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }.frame(width: 300, height: 300).padding(.top, 26)
+            Text(parts[2]).font(.system(size: 46, weight: .bold, design: .monospaced))
+                .tracking(7).padding(.top, 20).privacySensitive()
+                .accessibilityLabel(parts[2].map(String.init).joined(separator: " "))
+            Text(parts[3]).font(.system(size: 24)).foregroundStyle(.secondary)
+                .lineLimit(6).padding(.top, 14)
+        }.multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}

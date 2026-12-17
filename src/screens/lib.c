@@ -742,10 +742,18 @@ static void draw(void) {
   if (!L.n) {
     float y = GRID_TOP + 14 + 30;
     int any = L.nall > 0;
-    text_draw(any ? T("Nothing here yet") : T("Your library is empty."), hx, y, 30, 600, WHITE_A(217), 0, SB_W - 96,
-              al);
-    text_draw(any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."), hx,
-              y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
+#if SB_REMOTE_PAD
+    if (rtl || !mp_detail_block(MP_VIEW_NOTICE, 48, y, SB_W - 96, 300,
+                                (const char *[]){any ? T("Nothing here yet") : T("Your library is empty."),
+                                  any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."),
+                                  "rectangle.stack"}, 3, 0, 0))
+#endif
+    {
+      text_draw(any ? T("Nothing here yet") : T("Your library is empty."), hx, y, 30, 600, WHITE_A(217), 0, SB_W - 96,
+                al);
+      text_draw(any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."), hx,
+                y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
+    }
   }
 
   float gy = L.gridY.v;

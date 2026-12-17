@@ -39,6 +39,7 @@ private struct PreviewSlot: UIViewRepresentable {
 
 private struct Preferences: View {
     @ObservedObject var model: PreferenceModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var cursor: Int?
 
     private let symbols = [
@@ -142,6 +143,7 @@ private struct Preferences: View {
             }
         }
         .id(depth)
+        .transition(reduceMotion ? .opacity : .offset(x: depth == 0 ? -32 : 32).combined(with: .opacity))
         .onChange(of: cursor) { _, value in
             guard let value, rows.contains(where: { $0.id == value }), page.active != value else { return }
             model.press?(Int32(10000 + value))
@@ -169,6 +171,7 @@ private struct Preferences: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: depth)
         .padding(.horizontal, 110).padding(.vertical, 60)
         .background(Color(white: 0.075).ignoresSafeArea())
         .environment(\.colorScheme, .dark)

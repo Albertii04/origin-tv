@@ -29,9 +29,17 @@ typedef struct {
   int current;
 } MPTab;
 int mp_tabs(float y, float height, const MPTab *tabs, int count, int focused);
+// Native navigation has stable identities even when a tab is hidden.
+void mp_navigate(int movement, float x, float y);
+void mp_account(const char *name, unsigned color, unsigned texture, int guest);
+void mp_destination(int id, const char *label, const char *symbol, float x, float width, int current, int focused,
+                    int profile);
+void tv_nav_target(int id, int activate);
 void mp_binding(int selected, const char *label);
 void mp_player_target(float x, float y, float w, float h, int kind, int index, int selected, const char *label);
 
+int mp_ambient_store(int slot, unsigned texture);
+int mp_ambient_draw(int slot, float x, float y, float w, float h, float opacity);
 void mp_dock(float x, float y, float w, float h);
 int mp_material(float x, float y, float w, float h, float radius);
 int mp_progress(float x, float y, float w, float h, float fraction, uint32_t color);
