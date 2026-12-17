@@ -46,7 +46,9 @@ static void relax(float *x, float *v, float goal, float dt, float omega) {
 }
 int tv_touch_picker(const char *title, const char *desc, const char **labels, int selected,
                     const char *cancel, void (*action)(int)) {
-  if (!host.view.window || host.presentedViewController || !NSThread.isMainThread) return 0;
+  extern UIViewController *mp_presenter(void);
+  UIViewController *presenter = mp_presenter() ?: host;
+  if (!presenter.view.window || presenter.presentedViewController || !NSThread.isMainThread) return 0;
   UIAlertController *a=[UIAlertController alertControllerWithTitle:@(title) message:@(desc)
                            preferredStyle:UIAlertControllerStyleActionSheet];
   for (int i=0; i<3; ++i) {
@@ -60,7 +62,7 @@ int tv_touch_picker(const char *title, const char *desc, const char **labels, in
                  handler:^(UIAlertAction *sender) { remote_pad_reset(); }]];
   remote_pad_reset();
   picker=a;
-  [host presentViewController:a animated:!reduce completion:nil];
+  [presenter presentViewController:a animated:!reduce completion:nil];
   return 1;
 }
 

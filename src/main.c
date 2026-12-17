@@ -1,3 +1,6 @@
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "core/fillstat.h"
 #include "core/scrollin.h"
 #include "core/form.h"
@@ -1127,7 +1130,10 @@ int main(int argc, char **argv) {
       if (app_away() && e.type != SDL_QUIT)
         continue; /* lifecycle return was already reflected by the event watch; do not let queued input start playback */
 #if SB_REMOTE_PAD
-      extern int mpgc_visible(void);
+      if (mp_scene_owns_remote() &&
+          (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || (e.type >= SDL_MOUSEMOTION && e.type <= SDL_MOUSEWHEEL) ||
+           (e.type >= SDL_FINGERDOWN && e.type <= SDL_FINGERMOTION)))
+        continue;
       if (mpgc_visible() && e.type >= SDL_KEYDOWN && e.type < SDL_DROPFILE)
         continue;
       if (remote_pad_event(&e))
@@ -1644,8 +1650,8 @@ int main(int argc, char **argv) {
     app_tick(dt);
     splash_tick(dt);
 #if SB_REMOTE_PAD
-    extern void mpgc_tick(void);
     mpgc_tick();
+    mp_scene_begin();
 #endif
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
@@ -1730,6 +1736,10 @@ int main(int argc, char **argv) {
       snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb());
       text_draw(fs, 1870, 1030, 22, 500, WHITE_A(120), 0, 0, ALIGN_RIGHT);
     }
+
+#if SB_REMOTE_PAD
+    mp_scene_end();
+#endif
     gfx_end();
     Uint32 tC = SDL_GetTicks();
     accEnd += tC - tB;

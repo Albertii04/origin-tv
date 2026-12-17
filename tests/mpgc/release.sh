@@ -1,0 +1,19 @@
+#!/bin/bash
+# Smoke checks for a locally signed personal tvOS package. Never read or log its signing profile.
+set -euo pipefail
+app="${1:?Pass the path to the signed tvOS .app}"
+test -d "$app"
+test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = MPGC.TV
+test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = AppleTVOS
+test -s "$app/Assets.car"
+test -s "$app/Frameworks/libmpv.dylib"
+test -s "$app/libsbengine.dylib"
+test ! -e "$app/qa.mp4"
+bin="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+codesign --verify --deep --strict "$app"
+xcrun vtool -show-build "$bin" | grep 'platform TVOS'
+otool -L "$bin" | grep AVKit.framework
+nm -gU "$app/libsbengine.dylib" | grep _sbe_get
+strings "$bin" | grep -Fx MPFocusButton
+strings "$bin" | grep -Fx MPStage
+echo 'MPGC.TV release checks passed'

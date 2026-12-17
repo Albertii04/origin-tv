@@ -1,0 +1,761 @@
+// UIKit presentation for Origin. The screen models still own layout, account state,
+// playback and the destination of every action. No screen readback or rasterised UI.
+#include "NativeScene.h"
+#include "core/app.h"
+#include "core/hit.h"
+#include "core/keys.h"
+#include "remote.h"
+#include "screens/player.h"
+#include "screens/saver.h"
+#include "ui/gfx.h"
+#import <UIKit/UIKit.h>
+extern UIWindow *mp_origin_window(void);
+extern int mpgc_visible(void);
+extern const Hit *mp_hit(int i);
+extern int gfx_in_target(void);
+
+static UIColor *rgb(uint32_t c) {
+  return [UIColor colorWithRed:(c >> 16 & 255) / 255.
+                         green:(c >> 8 & 255) / 255.
+                          blue:(c & 255) / 255.
+                         alpha:(c >> 24) / 255.];
+}
+
+// Keep original artwork and the alpha atlas, not per-frame copies of the screen.
+@interface MPBitmap : NSObject {
+@public
+  int width, height, channels;
+  NSMutableData *bytes;
+  UIImage *photo;
+  NSCache *symbols;
+}
+@end
+@implementation MPBitmap
+@end
+static NSMutableDictionary<NSNumber *, MPBitmap *> *textures;
+void mp_pixels_drop(unsigned t) {
+  if (t)
+    [textures removeObjectForKey:@(t)];
+}
+void mp_pixels(unsigned t, const unsigned char *p, int w, int h, int ch) {
+  if (!t || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4))
+    return;
+  if (!textures)
+    textures = [NSMutableDictionary dictionary];
+  MPBitmap *b = [MPBitmap new];
+  b->width = w;
+  b->height = h;
+  b->channels = ch;
+  NSUInteger n = (NSUInteger)w * h * ch;
+  b->bytes = p ? [NSMutableData dataWithBytes:p length:n] : [NSMutableData dataWithLength:n];
+  textures[@(t)] = b;
+}
+void mp_pixels_write(unsigned t, const unsigned char *p, int x, int y, int w, int h, int ch) {
+  MPBitmap *b = textures[@(t)];
+  if (!p || !b || b->channels != ch || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > b->width || y + h > b->height)
+    return;
+  for (int row = 0; row < h; row++)
+    memcpy((uint8_t *)b->bytes.mutableBytes + ((y + row) * b->width + x) * ch, p + row * w * ch, w * ch);
+  b->photo = nil;
+  [b->symbols removeAllObjects];
+}
+static UIImage *photo(MPBitmap *b) {
+  if (b->photo)
+    return b->photo;
+  CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)b->bytes);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGImageRef ref = CGImageCreate(b->width, b->height, 8, 8 * b->channels, b->width * b->channels, space,
+                                 (CGBitmapInfo)(b->channels == 3 ? kCGImageAlphaNone : kCGImageAlphaLast), data, NULL,
+                                 true, kCGRenderingIntentDefault);
+  if (ref) {
+    b->photo = [UIImage imageWithCGImage:ref];
+    CGImageRelease(ref);
+  }
+  CGColorSpaceRelease(space);
+  CGDataProviderRelease(data);
+  return b->photo;
+}
+static UIImage *symbol(MPBitmap *b, CGRect uv) {
+  int x = MAX(0, lround(uv.origin.x * b->width)), y = MAX(0, lround(uv.origin.y * b->height));
+  int w = MIN(b->width - x, MAX(1, lround(uv.size.width * b->width))),
+      h = MIN(b->height - y, MAX(1, lround(uv.size.height * b->height)));
+  if (w <= 0 || h <= 0)
+    return nil;
+  if (!b->symbols) {
+    b->symbols = [NSCache new];
+    b->symbols.totalCostLimit = 6 * 1024 * 1024;
+  }
+  NSNumber *key = @(((uint64_t)x << 48) | ((uint64_t)y << 32) | ((uint64_t)w << 16) | h);
+  UIImage *image = [b->symbols objectForKey:key];
+  if (image)
+    return image;
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(space);
+  if (!ctx)
+    return nil;
+  uint8_t *dst = CGBitmapContextGetData(ctx);
+  const uint8_t *src = b->bytes.bytes;
+  for (int row = 0; row < h; row++)
+    for (int col = 0; col < w; col++) {
+      uint8_t a = src[(row + y) * b->width + x + col];
+      memset(dst + 4 * (row * w + col), a, 4);
+    }
+  CGImageRef ref = CGBitmapContextCreateImage(ctx);
+  image = [[UIImage imageWithCGImage:ref] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  CGImageRelease(ref);
+  CGContextRelease(ctx);
+  if (image)
+    [b->symbols setObject:image forKey:key cost:w * h * 4];
+  return image;
+}
+
+@interface MPBlock : UIView
+@end
+@implementation MPBlock
++ (Class)layerClass {
+  return CAGradientLayer.class;
+}
+@end
+@interface MPFocusButton : UIButton
+@property (nonatomic, assign) Hit binding;
+@property (nonatomic, assign) BOOL selectedByModel;
+@property (nonatomic, assign) int playerKind;
+@property (nonatomic, assign) int playerIndex;
+@property (nonatomic, assign) BOOL usedThisFrame;
+@property (nonatomic, weak) UIImageView *art;
+@end
+
+@interface MPStage : UIViewController
+@property (nonatomic, strong) NSMutableArray<MPFocusButton *> *controls;
+@property (nonatomic, strong) NSMutableArray *pool;
+@property (nonatomic, weak) MPFocusButton *preferred;
+@property (nonatomic, assign) int pressed;
+@property (nonatomic, assign) BOOL synchronizing;
+- (void)commit;
+@end
+static MPStage *stage;
+static UIWindow *canvas;
+static BOOL systemTyping;
+int mp_scene_owns_remote(void) { return mp_scene_visible() && !systemTyping; }
+void mp_keyboard(int active) {
+  if (!stage)
+    return;
+  systemTyping = active;
+  if (active)
+    [mp_origin_window() makeKeyWindow];
+  else
+    [canvas makeKeyWindow];
+}
+UIViewController *mp_presenter(void) { return stage; }
+static BOOL recording;
+static int modalStart;
+static int nodeCount;
+static CGRect hole;
+static float holeRadius;
+static int bindCount;
+typedef struct {
+  int index;
+  BOOL selected;
+  char label[256];
+} Binding;
+static Binding bindings[512];
+typedef struct {
+  CGRect rect;
+  int kind, index;
+  BOOL selected;
+  char label[256];
+} Target;
+static Target targets[256];
+static int targetCount;
+int mp_scene_visible(void) { return stage && canvas && !canvas.hidden; }
+static BOOL drawing(void) { return recording && !gfx_in_target(); }
+static CGRect frame(float x, float y, float w, float h) {
+  float r = x + w, b = y + h;
+  gfx_xform_point(&x, &y);
+  gfx_xform_point(&r, &b);
+  gfx_mirror_span(&x, &r);
+  return CGRectStandardize(CGRectMake(x, y, r - x, b - y));
+}
+static CGRect clip(void) {
+  float x, y, w, h;
+  CGRect c = CGRectMake(0, 0, 1920, 1080);
+  if (gfx_clip_get(&x, &y, &w, &h))
+    c = CGRectIntersection(c, CGRectMake(x, y, w, h));
+  return c;
+}
+static UIView *part(Class cls, CGRect rect, float opacity) {
+  if (opacity < .003 || CGRectIsEmpty(rect) ||
+      !isfinite(rect.origin.x + rect.origin.y + rect.size.width + rect.size.height))
+    return nil;
+  CGRect visible = CGRectIntersection(rect, clip());
+  if (CGRectIsEmpty(visible))
+    return nil;
+  NSMutableArray *pool = stage.pool;
+  UIView *v = nodeCount < pool.count ? pool[nodeCount] : nil;
+  if (v.class != cls) {
+    [v removeFromSuperview];
+    v = [[cls alloc] initWithFrame:rect];
+    v.userInteractionEnabled = NO;
+    v.isAccessibilityElement = NO;
+    if (nodeCount < pool.count)
+      pool[nodeCount] = v;
+    else
+      [pool addObject:v];
+    [stage.view addSubview:v];
+    v.layer.zPosition = nodeCount;
+  }
+  nodeCount++;
+  v.hidden = NO;
+  v.alpha = MIN(1, opacity);
+  if (!CGAffineTransformIsIdentity(v.transform))
+    v.transform = CGAffineTransformIdentity;
+  if (!CGRectEqualToRect(rect, v.frame))
+    v.frame = rect;
+  if (!CGRectContainsRect(visible, rect)) {
+    CALayer *mask = v.layer.mask;
+    if (!mask) {
+      mask = [CALayer layer];
+      mask.backgroundColor = UIColor.blackColor.CGColor;
+      v.layer.mask = mask;
+    }
+    mask.frame = CGRectOffset(visible, -rect.origin.x, -rect.origin.y);
+  } else if (v.layer.mask)
+    v.layer.mask = nil;
+  return v;
+}
+int mp_material(float x, float y, float w, float h, float radius) {
+  if (!drawing())
+    return 0;
+  UIVisualEffectView *panel =
+      (UIVisualEffectView *)part(UIVisualEffectView.class, frame(x, y, w, h), gfx_opacity_now());
+  if (!panel)
+    return 1;
+  if (!panel.effect)
+    panel.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark];
+  panel.layer.cornerRadius = radius;
+  panel.clipsToBounds = YES;
+  panel.contentView.backgroundColor = [UIColor colorWithWhite:.075 alpha:.74];
+  return 1;
+}
+int mp_progress(float x, float y, float w, float h, float fraction, uint32_t color) {
+  if (!drawing())
+    return 0;
+  CGRect f = frame(x, y, w, h);
+  UIProgressView *bar = (UIProgressView *)part(UIProgressView.class, f, gfx_opacity_now());
+  if (bar) {
+    bar.trackTintColor = UIColor.clearColor;
+    bar.progressTintColor = rgb(color);
+    bar.center = CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f));
+    bar.transform = CGAffineTransformMakeScale(1, f.size.height / MAX(1, bar.bounds.size.height));
+    [bar setProgress:MIN(1, MAX(0, fraction)) animated:NO];
+  }
+  return 1;
+}
+int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
+  if (!key || !drawing())
+    return 0;
+  static NSDictionary *names;
+  if (!names)
+    names = @{
+      @"p_play" : @"play.fill",
+      @"p_pause" : @"pause.fill",
+      @"p_next" : @"forward.end.fill",
+      @"restart" : @"arrow.counterclockwise",
+      @"p_eps" : @"rectangle.stack.fill",
+      @"p_src" : @"square.3.layers.3d",
+      @"p_aud" : @"speaker.wave.2.fill",
+      @"p_subs" : @"captions.bubble.fill",
+      @"p_asp" : @"arrow.up.left.and.arrow.down.right",
+      @"play" : @"play.fill",
+      @"trailer" : @"video.fill",
+      @"shuffle" : @"shuffle",
+      @"eye" : @"eye.fill",
+      @"eye_off" : @"eye.slash.fill",
+      @"plus" : @"plus",
+      @"check" : @"checkmark",
+      @"star" : @"star.fill",
+      @"list" : @"list.bullet"
+    };
+  NSString *name = names[@(key)];
+  if (!name)
+    return 0;
+  UIImage *glyph = [UIImage systemImageNamed:name];
+  if (!glyph)
+    return 0;
+  UIImageView *v =
+      (UIImageView *)part(UIImageView.class, frame(x, y, size, size), (color >> 24) / 255. * gfx_opacity_now());
+  v.contentMode = UIViewContentModeScaleAspectFit;
+  v.image = glyph;
+  v.tintColor = rgb(color | 0xff000000);
+  return 1;
+}
+int mp_shape(float x, float y, float w, float h, float radius, uint32_t a, uint32_t b, int horizontal, float stroke,
+             float blur) {
+  if (!drawing())
+    return 0;
+  if (!((a | b) >> 24) || w <= 0 || h <= 0)
+    return 1;
+  CGRect rect = frame(x, y, w, h);
+  MPBlock *v = (MPBlock *)part(MPBlock.class, rect, gfx_opacity_now());
+  if (!v)
+    return 1;
+  CAGradientLayer *l = (CAGradientLayer *)v.layer;
+  l.cornerRadius = MIN(MIN(rect.size.width, rect.size.height) / 2, MAX(0, radius * rect.size.width / w));
+  l.borderWidth = stroke;
+  l.borderColor = stroke ? rgb(a).CGColor : nil;
+  l.shadowOpacity = blur ? 1 : 0;
+  if (blur) {
+    l.shadowColor = rgb(a).CGColor;
+    l.shadowRadius = blur * .5;
+    l.shadowOffset = CGSizeZero;
+    l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:v.bounds cornerRadius:l.cornerRadius].CGPath;
+  }
+  if (a == b) {
+    l.colors = nil;
+    l.backgroundColor = (stroke || blur) ? nil : rgb(a).CGColor;
+  } else {
+    l.backgroundColor = nil;
+    l.colors = @[ (id)rgb(a).CGColor, (id)rgb(b).CGColor ];
+    l.startPoint = CGPointZero;
+    l.endPoint = horizontal ? CGPointMake(1, 0) : CGPointMake(0, 1);
+  }
+  return 1;
+}
+int mp_picture(unsigned t, float x, float y, float w, float h, float radius, uint32_t c, float u, float v, float u1,
+               float v1, float angle) {
+  if (!drawing())
+    return 0;
+  MPBitmap *bitmap = textures[@(t)];
+  if (!bitmap)
+    return 0; // Backend-owned video surfaces remain on their own plane.
+  CGRect rect = frame(x, y, w, h);
+  UIImageView *view = (UIImageView *)part(UIImageView.class, rect, (c >> 24) / 255. * gfx_opacity_now());
+  if (!view)
+    return 1;
+  CGRect uv = CGRectStandardize(CGRectMake(u, v, u1 - u, v1 - v));
+  BOOL alpha = bitmap->channels == 1;
+  UIImage *image = alpha ? symbol(bitmap, uv) : photo(bitmap);
+  view.contentMode = UIViewContentModeScaleToFill;
+  if (view.image != image)
+    view.image = image;
+  if (alpha)
+    view.tintColor = rgb(c | 0xff000000);
+  view.layer.contentsRect = alpha ? CGRectMake(0, 0, 1, 1) : uv;
+  view.layer.cornerRadius = MAX(0, radius);
+  view.clipsToBounds = radius > 0;
+  if (angle || u > u1 || v > v1)
+    view.transform =
+        CGAffineTransformScale(CGAffineTransformMakeRotation(angle * M_PI / 180.), u > u1 ? -1 : 1, v > v1 ? -1 : 1);
+  return 1;
+}
+int mp_text(const char *text, float x, float y, float width, float height, float px, int weight, uint32_t color,
+            float tracking, int align) {
+  if (!drawing())
+    return 0;
+  if (!text || !*text || width <= 0 || height <= 0)
+    return 1;
+  CGRect f = frame(x, y, width + 2, height);
+  UILabel *label = (UILabel *)part(UILabel.class, f, (color >> 24) / 255. * gfx_opacity_now());
+  if (!label)
+    return 1;
+  NSString *title = [NSString stringWithUTF8String:text] ?: @"";
+  CGFloat size = f.size.height / height * px;
+  UIFontWeight fw = weight >= 800   ? UIFontWeightHeavy
+                    : weight >= 700 ? UIFontWeightBold
+                    : weight >= 600 ? UIFontWeightSemibold
+                    : weight >= 500 ? UIFontWeightMedium
+                                    : UIFontWeightRegular;
+  label.font = [UIFont systemFontOfSize:MAX(1, size) weight:fw];
+  label.textColor = rgb(color | 0xff000000);
+  label.textAlignment = align == 1 ? NSTextAlignmentCenter : align == 2 ? NSTextAlignmentRight : NSTextAlignmentLeft;
+  label.adjustsFontSizeToFitWidth = YES;
+  label.minimumScaleFactor = .9;
+  if (tracking)
+    label.attributedText = [[NSAttributedString alloc] initWithString:title
+                                                           attributes:@{
+                                                             NSKernAttributeName : @(tracking)
+                                                           }];
+  else
+    label.text = title;
+  return 1;
+}
+void mp_cutout(float x, float y, float w, float h, float r, float a) {
+  if (!drawing() || a < .08)
+    return;
+  hole = frame(x, y, w, h);
+  holeRadius = r;
+}
+void mp_scene_modal(void) { modalStart = hit_count(); }
+void mp_binding(int selected, const char *label) {
+  if (!recording || bindCount >= 512)
+    return;
+  Binding *b = &bindings[bindCount++];
+  b->index = hit_count() - 1;
+  b->selected = selected;
+  snprintf(b->label, sizeof b->label, "%s", label ?: "");
+}
+void mp_player_target(float x, float y, float w, float h, int kind, int index, int selected, const char *label) {
+  if (!drawing() || targetCount >= 256 || w <= 0 || h <= 0)
+    return;
+  Target *t = &targets[targetCount++];
+  t->rect = CGRectIntersection(clip(), frame(x, y, w, h));
+  t->kind = kind;
+  t->index = index;
+  t->selected = selected;
+  snprintf(t->label, sizeof t->label, "%s", label ?: "");
+}
+
+static int direction(UIFocusHeading heading) {
+  if (heading & UIFocusHeadingUp)
+    return K_UP;
+  if (heading & UIFocusHeadingDown)
+    return K_DOWN;
+  if (heading & UIFocusHeadingLeft)
+    return K_LEFT;
+  if (heading & UIFocusHeadingRight)
+    return K_RIGHT;
+  return 0;
+}
+static void step(int k) {
+  if (!k || app_away())
+    return;
+  app_key(k, 1, 0);
+  app_key(k, 0, 0);
+}
+static int command(UIPressType type) {
+  switch (type) {
+  case UIPressTypeSelect:
+    return K_OK;
+  case UIPressTypeMenu:
+    return K_BACK;
+  case UIPressTypePlayPause:
+    return K_PLAYPAUSE;
+  default:
+    return 0;
+  }
+}
+@implementation MPFocusButton
+- (BOOL)canBecomeFocused {
+  return !self.hidden && self.enabled;
+}
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  for (UIPress *p in presses) {
+    int k = command(p.type);
+    if (k) {
+      if (!stage.pressed) {
+        stage.pressed = k;
+        app_key(k, 1, 0);
+      }
+      return;
+    }
+  }
+  [super pressesBegan:presses withEvent:event];
+}
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  for (UIPress *p in presses) {
+    int k = command(p.type);
+    if (k) {
+      if (stage.pressed == k) {
+        stage.pressed = 0;
+        app_key(k, 0, 0);
+      }
+      return;
+    }
+  }
+  [super pressesEnded:presses withEvent:event];
+}
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  if (stage.pressed) {
+    int k = stage.pressed;
+    stage.pressed = 0;
+    app_key(k, 0, 0);
+  }
+  [super pressesCancelled:presses withEvent:event];
+}
+- (BOOL)accessibilityActivate {
+  Hit h = self.binding;
+  if (h.focus)
+    h.focus(h.a, h.b);
+  if (h.act)
+    h.act(h.a, h.b);
+  else
+    step(K_OK);
+  return YES;
+}
+@end
+
+@implementation MPStage
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  _controls = [NSMutableArray array];
+  _pool = [NSMutableArray array];
+  self.view.backgroundColor = UIColor.clearColor;
+  self.view.opaque = NO;
+  self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(boundary:)
+                                             name:UIFocusMovementDidFailNotification
+                                           object:nil];
+}
+- (NSArray *)preferredFocusEnvironments {
+  return _preferred ? @[ _preferred ] : [super preferredFocusEnvironments];
+}
+- (void)boundary:(NSNotification *)note {
+  UIFocusUpdateContext *ctx = note.userInfo[UIFocusUpdateContextKey];
+  if (!_synchronizing && mp_scene_visible() && [ctx.previouslyFocusedView isKindOfClass:MPFocusButton.class])
+    step(direction(ctx.focusHeading));
+}
+- (void)didUpdateFocusInContext:(UIFocusUpdateContext *)ctx
+       withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
+  [super didUpdateFocusInContext:ctx withAnimationCoordinator:coordinator];
+  if (_synchronizing || !mp_scene_visible())
+    return;
+  MPFocusButton *b = (MPFocusButton *)ctx.nextFocusedView;
+  if (![b isKindOfClass:MPFocusButton.class])
+    return;
+  int key = direction(ctx.focusHeading);
+  if (!key)
+    return;
+  // Respect Origin's logical neighbours (sliding rows, wrapping tabs, pending holds).
+  // UIKit chooses the target and supplies repeat, velocity and the tilt animation.
+  if (b.playerKind || saver_on() || !b.binding.focus || b.binding.nav || _preferred.selectedByModel) {
+    step(key);
+  } else {
+    Hit hit = b.binding;
+    app_touch();
+    hit.focus(hit.a, hit.b);
+  }
+}
+- (MPFocusButton *)button:(CGRect)box
+                      hit:(Hit)hit
+                     kind:(int)kind
+                    index:(int)index
+                   active:(BOOL)active
+                    label:(NSString *)label {
+  CGRect visible = CGRectIntersection(box, self.view.bounds);
+  if (visible.size.width < 8 || visible.size.height < 8 || CGRectIsEmpty(visible))
+    return nil;
+  MPFocusButton *button = nil;
+  for (MPFocusButton *b in _controls) {
+    Hit h = b.binding;
+    if (!b.usedThisFrame && b.playerKind == kind && b.playerIndex == index && hit_same(&hit, &h)) {
+      button = b;
+      break;
+    }
+  }
+  if (!button) {
+    button = [MPFocusButton buttonWithType:UIButtonTypeCustom];
+    button.clipsToBounds = NO;
+    button.isAccessibilityElement = YES;
+    button.accessibilityTraits = UIAccessibilityTraitButton;
+    button.backgroundColor = UIColor.clearColor;
+    [self.view addSubview:button];
+    [_controls addObject:button];
+  }
+  button.hidden = NO;
+  button.usedThisFrame = YES;
+  button.playerKind = kind;
+  button.playerIndex = index;
+  button.binding = hit;
+  button.selectedByModel = active;
+  button.frame = visible;
+  button.layer.zPosition = 10000;
+  if (active || (!_preferred && !hit.nav))
+    _preferred = button;
+  if (hit.nav && hit.a == NAV_SET)
+    label = @"Perfil";
+  if (hit.nav && hit.a == NAV_SEARCH)
+    label = @"Buscar";
+  if (!label.length && SCR != SCR_LOGIN) {
+    for (int i = nodeCount - 1; i >= 0; i--) {
+      UILabel *v = _pool[i];
+      if ([v isKindOfClass:UILabel.class] && CGRectContainsPoint(visible, v.center) && v.text.length) {
+        label = v.text;
+        break;
+      }
+    }
+  }
+  button.accessibilityLabel = label.length ? label : nil;
+  button.accessibilityTraits = UIAccessibilityTraitButton | (active ? UIAccessibilityTraitSelected : 0);
+  return button;
+}
+- (void)commit {
+  for (NSUInteger i = nodeCount; i < _pool.count; i++) {
+    UIView *v = _pool[i];
+    v.hidden = YES;
+    if ([v isKindOfClass:UIImageView.class])
+      ((UIImageView *)v).image = nil;
+  }
+  while (_pool.count > nodeCount + 70) {
+    [[_pool lastObject] removeFromSuperview];
+    [_pool removeLastObject];
+  }
+  if (!CGRectIsEmpty(hole)) {
+    CAShapeLayer *mask = (CAShapeLayer *)self.view.layer.mask;
+    if (!mask) {
+      mask = [CAShapeLayer layer];
+      mask.fillRule = kCAFillRuleEvenOdd;
+      self.view.layer.mask = mask;
+    }
+    mask.frame = self.view.bounds;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRect:self.view.bounds];
+    [path appendPath:[UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:holeRadius]];
+    mask.path = path.CGPath;
+  } else
+    self.view.layer.mask = nil;
+  MPFocusButton *old = _preferred;
+  _preferred = nil;
+  for (MPFocusButton *b in _controls)
+    b.usedThisFrame = NO;
+  if (player_open()) {
+    for (int i = 0; i < targetCount; i++) {
+      Target *t = &targets[i];
+      [self button:t->rect hit:(Hit){0} kind:t->kind index:t->index active:t->selected label:@(t->label)];
+    }
+  } else if (!saver_covers()) {
+    for (int i = modalStart; i < hit_count(); i++) {
+      const Hit *hit = mp_hit(i);
+      if (!hit || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
+        continue;
+      BOOL active = hit->nav && topNav.active && topNav.idx == hit->a;
+      NSString *name = nil;
+      for (int j = bindCount - 1; j >= 0; j--)
+        if (bindings[j].index == i) {
+          active = bindings[j].selected;
+          name = @(bindings[j].label);
+          break;
+        }
+      [self button:CGRectMake(hit->x, hit->y, hit->w, hit->h) hit:*hit kind:0 index:0 active:active label:name];
+    }
+  }
+  if (!_preferred)
+    for (MPFocusButton *b in _controls)
+      if (b.usedThisFrame) {
+        _preferred = b;
+        break;
+      }
+  if (!_preferred)
+    [self button:CGRectMake(740, 480, 440, 120)
+             hit:(Hit){0}
+            kind:-1
+           index:0
+          active:YES
+           label:player_open() ? @"Reproductor" : @"MPGC.TV"];
+  for (NSInteger i = _controls.count - 1; i >= 0; i--) {
+    MPFocusButton *b = _controls[i];
+    if (!b.usedThisFrame) {
+      if (b.focused && self.pressed) {
+        int k = self.pressed;
+        self.pressed = 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          app_key(k, 0, 0);
+        });
+      }
+      [b removeFromSuperview];
+      [_controls removeObjectAtIndex:i];
+      continue;
+    }
+    // A native UIImageView belongs to each poster control. tvOS supplies parallax
+    // and the press animation. Keep labels and badges above their artwork.
+    UIImageView *art = b.art;
+    BOOL found = NO;
+    if (!b.playerKind && !b.binding.nav && b.bounds.size.height > 96 && !CGRectIntersectsRect(b.frame, hole) &&
+        !UIAccessibilityIsReduceMotionEnabled()) {
+      for (int j = nodeCount - 1; j >= 0; j--) {
+        UIImageView *v = _pool[j];
+        if (![v isKindOfClass:UIImageView.class] || v.image.renderingMode == UIImageRenderingModeAlwaysTemplate ||
+            v.alpha < .85 || v.hidden)
+          continue;
+        CGRect f = v.frame;
+        if (!CGRectContainsPoint(b.frame, v.center) || f.size.width < .67 * b.bounds.size.width ||
+            f.size.width > 1.3 * b.bounds.size.width || f.size.height < .51 * b.bounds.size.height ||
+            f.size.height > 1.32 * b.bounds.size.height || v.layer.mask)
+          continue;
+        if (!art) {
+          art = [[UIImageView alloc] init];
+          art.adjustsImageWhenAncestorFocused = YES;
+          art.masksFocusEffectToContents = YES;
+          [b addSubview:art];
+          b.art = art;
+        }
+        art.hidden = NO;
+        art.bounds = (CGRect){CGPointZero, f.size};
+        art.center = CGPointMake(v.center.x - b.frame.origin.x, v.center.y - b.frame.origin.y);
+        if (art.image != v.image)
+          art.image = v.image;
+        art.layer.contentsRect = v.layer.contentsRect;
+        art.layer.cornerRadius = v.layer.cornerRadius;
+        art.clipsToBounds = v.clipsToBounds;
+        v.hidden = YES;
+        b.layer.zPosition = j + .2;
+        found = YES;
+        break;
+      }
+    }
+    if (!found) {
+      art.hidden = YES;
+      art.image = nil;
+    }
+  }
+  if (!systemTyping && !self.presentedViewController && _preferred &&
+      (old != _preferred || (_preferred.selectedByModel && !_preferred.focused) ||
+       ![[UIFocusSystem focusSystemForEnvironment:self].focusedItem isKindOfClass:MPFocusButton.class])) {
+    _synchronizing = YES;
+    UIFocusSystem *system = [UIFocusSystem focusSystemForEnvironment:self];
+    [system requestFocusUpdateToEnvironment:self];
+    [system updateFocusIfNeeded];
+    _synchronizing = NO;
+  }
+}
+@end
+
+void mp_scene_stop(void) {
+  recording = NO;
+  if (!stage)
+    return;
+  if (stage.pressed) {
+    int k = stage.pressed;
+    stage.pressed = 0;
+    app_key(k, 0, 0);
+  }
+  canvas.hidden = YES;
+  canvas.rootViewController = nil;
+  canvas = nil;
+  stage = nil;
+  systemTyping = NO;
+  [mp_origin_window() makeKeyWindow];
+  remote_pad_reset();
+}
+void mp_scene_begin(void) {
+  recording = NO;
+  UIViewController *host = mp_origin_window().rootViewController;
+  if (!host || !mp_origin_window().windowScene || mpgc_visible() || !app_splash_done || app_away()) {
+    if (stage)
+      mp_scene_stop();
+    return;
+  }
+  if (!stage) {
+    stage = [MPStage new];
+    canvas = [[UIWindow alloc] initWithWindowScene:mp_origin_window().windowScene];
+    canvas.opaque = NO;
+    canvas.backgroundColor = UIColor.clearColor;
+    canvas.windowLevel = UIWindowLevelNormal + 1;
+    canvas.rootViewController = stage;
+    [canvas makeKeyAndVisible];
+    remote_pad_reset();
+  }
+  stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
+  recording = YES;
+  nodeCount = modalStart = bindCount = targetCount = 0;
+  hole = CGRectZero;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+}
+void mp_scene_end(void) {
+  if (!recording)
+    return;
+  recording = NO;
+  [stage commit];
+  [CATransaction commit];
+}

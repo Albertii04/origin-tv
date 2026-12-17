@@ -316,7 +316,7 @@ static void draw(void) {
       gfx_opacity_pop();
     }
     if (live())
-      hit_add(mx(CARD_X + PAD, W - 2 * PAD), rows[i], W - 2 * PAD, hts[i], h_foc, h_act, i, 0);
+      hit_control(PP.idx == i, NULL, mx(CARD_X + PAD, W - 2 * PAD), rows[i], W - 2 * PAD, hts[i], h_foc, h_act, i, 0);
   }
   gfx_clip_pop();
   gfx_offset_pop();

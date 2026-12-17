@@ -2965,8 +2965,12 @@ static void page_draw(void) {
   for (int k = 0; k < nseenOv; k++)
     if (seenOv[k] != app_overlay && seenOv[k]->draw)
       seenOv[k]->draw(); /* closing ones (they draw nothing once gone) */
-  if (app_overlay && app_overlay->draw)
+  if (app_overlay && app_overlay->draw) {
+#if SB_REMOTE_PAD
+    mp_scene_modal();
+#endif
     app_overlay->draw();
+  }
 }
 /* the page as it shows under the sheets and cards (its backdrop, the screen, the top bar), for their glass: drawn once
    into the glass's own small picture; what it adds for the pointer is dropped */

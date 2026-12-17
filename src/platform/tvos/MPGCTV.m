@@ -1,20 +1,27 @@
-// MPGC.TV — UIKit owns focus and scrolling. Origin owns accounts, details and playback.
+// MPGC.TV primary collection views. NativeScene hosts the Origin screens in the same scene.
 #import "MPGCData.h"
+#include "NativeScene.h"
 #include "core/app.h"
+#include "core/bgtrailer.h"
 #include "core/store.h"
+#include "core/trailer.h"
 #include "remote.h"
 #include "screens/player.h"
 #include "screens/profiles.h"
 #include "screens/streams.h"
+#import <AVKit/AVKit.h>
 #import <UIKit/UIKit.h>
+static void closePreview(void);
 
 static __weak UIWindow *origin;
+UIWindow *mp_origin_window(void) { return origin; }
 static UIWindow *shell;
 static BOOL linking, classic;
 void mpgc_back(void) { linking = classic = NO; }
 void mpgc_bind(UIWindow *window) { origin = window; }
 int mpgc_visible(void) { return shell && !shell.hidden; }
 static void returnToEngine(void) {
+  closePreview();
   shell.hidden = YES;
   [origin makeKeyAndVisible];
   remote_pad_reset();
@@ -143,9 +150,123 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
 
 @interface MPCard : UICollectionViewCell
 @property (nonatomic, strong) UIImageView *art;
+@property (nonatomic, strong) UIImageView *landscape;
+@property (nonatomic, strong) AVPlayerLayer *video;
 @property (nonatomic, strong) NSURLSessionTask *task;
 @end
+// Delayed previews use a single player. A generation prevents an answer for
+// a previous focus from being attached to a reused cell.
+static __weak MPCard *peek;
+static unsigned trailerToken;
+static NSUInteger previewGeneration;
+static void closePreview(void) {
+  ++previewGeneration;
+  if (trailerToken)
+    trailer_cancel(trailerToken);
+  trailerToken = 0;
+  [peek.video.player pause];
+  [peek.video removeFromSuperlayer];
+  peek.video = nil;
+  [peek.landscape removeFromSuperview];
+  peek.landscape = nil;
+  peek.art.hidden = NO;
+  peek.layer.zPosition = 0;
+  peek = nil;
+}
+static void trailerReady(const Trailer *result, const char *error, void *context) {
+  if ((uintptr_t)context != previewGeneration)
+    return;
+  trailerToken = 0;
+  if (!result || !peek.focused || !mpgc_visible() || app_away())
+    return;
+  NSURL *url = [NSURL URLWithString:@(result->url)];
+  if (![url.scheme isEqual:@"https"])
+    return;
+  AVPlayer *player = [AVPlayer playerWithURL:url];
+  player.muted = YES;
+  AVPlayerLayer *video = [AVPlayerLayer playerLayerWithPlayer:player];
+  video.videoGravity = AVLayerVideoGravityResizeAspectFill;
+  video.frame = peek.landscape.bounds;
+  video.cornerRadius = 19;
+  video.masksToBounds = YES;
+  [peek.landscape.layer addSublayer:video];
+  peek.video = video;
+  [player play];
+}
+static void openPreview(MPCard *card, NSDictionary *item) {
+  closePreview();
+  NSString *identity = item[@"id"];
+  if (!card || !identity.length || item[@"sources"] || UIAccessibilityIsReduceMotionEnabled())
+    return;
+  NSUInteger gen = previewGeneration;
+  __weak MPCard *weakCard = card;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    MPCard *cell = weakCard;
+    if (gen != previewGeneration || !cell.focused || !mpgc_visible() || app_away())
+      return;
+    peek = cell;
+    CGRect start = cell.contentView.bounds;
+    CGRect end = start;
+    end.size.width = floor(start.size.height * 16 / 9);
+    CGRect screen = [cell convertRect:start toView:shell];
+    CGFloat right = CGRectGetWidth(shell.bounds) - 70;
+    end.origin.x = MIN(0, right - screen.origin.x - end.size.width);
+    cell.layer.zPosition = 4;
+    UIImageView *wide = [[UIImageView alloc] initWithFrame:start];
+    wide.image = cell.art.image;
+    wide.clipsToBounds = YES;
+    wide.contentMode = UIViewContentModeScaleAspectFill;
+    wide.layer.cornerRadius = 19;
+    wide.backgroundColor = ink(0x121722);
+    wide.adjustsImageWhenAncestorFocused = YES;
+    wide.masksFocusEffectToContents = YES;
+    cell.landscape = wide;
+    [cell.contentView addSubview:wide];
+    cell.art.hidden = YES;
+    [UIView animateWithDuration:.32
+                          delay:0
+         usingSpringWithDamping:.92
+          initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+                       wide.frame = end;
+                     }
+                     completion:nil];
+    NSString *url = item[@"background"];
+    if (url.length)
+      download([NSURL URLWithString:url], 8, ^(NSData *data) {
+        if (gen != previewGeneration || !data.length)
+          return;
+        UIImage *photo = [UIImage imageWithData:data];
+        if (photo)
+          [UIView transitionWithView:wide
+                            duration:.24
+                             options:UIViewAnimationOptionTransitionCrossDissolve
+                          animations:^{
+                            wide.image = photo;
+                          }
+                          completion:nil];
+      });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (gen != previewGeneration || !weakCard.focused || !mpgc_visible() || app_away())
+        return;
+      const char *pref = store_get("bgPreview", "");
+      if (!strcmp(pref, "off") || (!*pref && !strcmp(store_get("bgTrailer", bgt_default_on()), "false")))
+        return;
+      if (trailer_available(NULL, identity.UTF8String))
+        trailerToken = trailer_find_meta(NULL, identity.UTF8String, 1, trailerReady, (void *)(uintptr_t)gen);
+    });
+  });
+}
+
 @implementation MPCard
+- (void)prepareForReuse {
+  if (peek == self)
+    closePreview();
+  [_task cancel];
+  _task = nil;
+  [super prepareForReuse];
+}
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
     _art = [[UIImageView alloc] initWithFrame:self.contentView.bounds];
@@ -160,6 +281,8 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
   return self;
 }
 - (void)show:(NSDictionary *)item {
+  if (peek == self)
+    closePreview();
   [_task cancel];
   _task = nil;
   self.accessibilityLabel = item[@"sources"] ? [NSString stringWithFormat:@"%@, %@, %@", item[@"name"],
@@ -214,6 +337,10 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
 }
 - (void)viewDidLoad {
   [super viewDidLoad];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(rest:)
+                                             name:UIApplicationWillResignActiveNotification
+                                           object:nil];
   _cache = [NSMutableDictionary dictionary];
   self.view.backgroundColor = ink(0x080e1a);
   self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -290,6 +417,9 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
                                              name:UIApplicationDidBecomeActiveNotification
                                            object:nil];
 }
+- (void)rest:(NSNotification *)note {
+  closePreview();
+}
 - (void)refreshIfNeeded:(NSNotification *)note {
   if (_live && !_busy && mpgc_visible())
     [self loadGuide:++_revision];
@@ -324,9 +454,12 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
      didUpdateFocusInContext:(UICollectionViewFocusUpdateContext *)context
     withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
   NSIndexPath *ip = context.nextFocusedIndexPath;
-  if (!ip || ip.section >= _rows.count || ip.item >= [_rows[ip.section][@"items"] count])
+  if (!ip || ip.section >= _rows.count || ip.item >= [_rows[ip.section][@"items"] count]) {
+    closePreview();
     return;
+  }
   NSDictionary *item = _rows[ip.section][@"items"][ip.item];
+  openPreview((MPCard *)[v cellForItemAtIndexPath:ip], item);
   NSMutableArray *contextParts = [NSMutableArray array];
   for (NSString *s in @[ _provider[@"name"] ?: @"", _kind ?: @"", _genre ?: @"", _query ?: @"", _order ?: @"" ])
     if (s.length)
@@ -639,6 +772,7 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
   });
 }
 - (void)open:(NSDictionary *)provider live:(BOOL)live {
+  closePreview();
   _revision++;
   _busy = NO;
   _provider = provider;
@@ -673,6 +807,8 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
       Item it = l.items[i];
       [resume addObject:@{
         @"name" : [NSString stringWithUTF8String:it.name] ?: @"",
+        @"id" : [NSString stringWithUTF8String:it.id] ?: @"",
+        @"background" : [NSString stringWithUTF8String:it.background] ?: @"",
         @"poster" : [NSString stringWithUTF8String:it.poster] ?: @"",
         @"item" : [NSData dataWithBytes:&it length:sizeof it]
       }];
@@ -689,6 +825,54 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
     [self rebuild];
 }
 
+// Direct HLS can use Apple's full transport. The alternate action retains the
+// advanced player features (including its audio and subtitle tools).
+- (void)presentChannel:(NSDictionary *)entry url:(NSURL *)url {
+  closePreview();
+  AVPlayerViewController *vc = [AVPlayerViewController new];
+  AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+  AVMutableMetadataItem *title = [AVMutableMetadataItem metadataItem];
+  title.identifier = AVMetadataCommonIdentifierTitle;
+  title.value = entry[@"name"];
+  title.extendedLanguageTag = @"es";
+  item.externalMetadata = @[ title ];
+  vc.player = [AVPlayer playerWithPlayerItem:item];
+  __weak AVPlayerViewController *weakVC = vc;
+  void (^compatibility)(void) = ^{
+    AVPlayerViewController *video = weakVC;
+    if (!video || video.isBeingDismissed || !video.presentingViewController)
+      return;
+    [video.player pause];
+    [video dismissViewControllerAnimated:YES
+                              completion:^{
+                                if (!mpgc_visible() || app_away())
+                                  return;
+                                Stream stream = {0};
+                                snprintf(stream.url, sizeof stream.url, "%s", url.absoluteString.UTF8String);
+                                snprintf(stream.title, sizeof stream.title, "%s", [entry[@"name"] UTF8String]);
+                                snprintf(stream.name, sizeof stream.name, "%s",
+                                         [(entry[@"station"] ?: entry[@"name"]) UTF8String]);
+                                const char *ident = [entry[@"id"] UTF8String];
+                                returnToEngine();
+                                app_play_auto(&stream, "tv", ident, ident, 0);
+                              }];
+  };
+  vc.transportBarCustomMenuItems = @[ [UIAction actionWithTitle:@"Abrir con controles avanzados"
+                                                          image:[UIImage systemImageNamed:@"slider.horizontal.3"]
+                                                     identifier:nil
+                                                        handler:^(UIAction *action) {
+                                                          compatibility();
+                                                        }] ];
+  [self presentViewController:vc
+                     animated:YES
+                   completion:^{
+                     [vc.player play];
+                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                       if (weakVC.player.currentItem.status == AVPlayerItemStatusFailed)
+                         compatibility();
+                     });
+                   }];
+}
 - (void)play:(NSDictionary *)entry {
   if (entry[@"start"] && ([entry[@"start"] timeIntervalSinceNow] > 0 || [entry[@"end"] timeIntervalSinceNow] <= 0)) {
     [self rebuild];
@@ -725,13 +909,7 @@ static UIImage *tile(CGSize size, NSDictionary *item, UIImage *art) {
         self->_hint.text = @"No hay señal disponible. Prueba otro canal.";
         return;
       }
-      Stream stream = {0};
-      snprintf(stream.url, sizeof stream.url, "%s", winner.absoluteString.UTF8String);
-      snprintf(stream.title, sizeof stream.title, "%s", [entry[@"name"] UTF8String]);
-      snprintf(stream.name, sizeof stream.name, "%s", [(entry[@"station"] ?: entry[@"name"]) UTF8String]);
-      const char *ident = [entry[@"id"] UTF8String];
-      returnToEngine();
-      app_play_auto(&stream, "tv", ident, ident, 0);
+      [self presentChannel:entry url:winner];
     });
   }
 }
@@ -795,6 +973,8 @@ void mpgc_tick(void) {
     shell.rootViewController = [MPGCController new];
   }
   MPGCController *vc = (MPGCController *)shell.rootViewController;
+
+  mp_scene_stop();
   [vc loadViewIfNeeded];
   [vc activate];
   [shell makeKeyAndVisible];

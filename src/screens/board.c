@@ -2133,7 +2133,7 @@ static GLuint bill_art(const char *url) {
                                  bill_hi() ? 28 : 20, 2)
                 : 0;
 }
-#if SB_WINDOWED
+#if SB_WINDOWED || SB_REMOTE_PAD
 static void bill_focus(int i, int c) {
   (void)c;
   Board *b = cur();
@@ -2232,13 +2232,13 @@ static void bill_draw(Board *b) {
   }
   int f = spotOn(b) && !topNav.active;
   float pw = bill_btn_w(1), mw = bill_btn_w(0);
-#if SB_WINDOWED
+#if SB_WINDOWED || SB_REMOTE_PAD
   if (spotOn(b) &&
       a > 0.99f) { /* a desktop: the picture opens the title, its buttons and dots are pointed at and clicked */
     hit_act(X, Y, W, H, bill_open, 0, 0);
     float px = rtl ? x - pw : x, mx = rtl ? x - pw - 18 - mw : x + pw + 18;
-    hit_add(px, by, pw, 66, bill_focus, NULL, 0, 0);
-    hit_add(mx, by, mw, 66, bill_focus, NULL, 1, 0);
+    hit_control(f && !b->billBtn, T("Play"), px, by, pw, 66, bill_focus, NULL, 0, 0);
+    hit_control(f && b->billBtn, NULL, mx, by, mw, 66, bill_focus, NULL, 1, 0);
   }
 #endif
   if (rtl) {
@@ -2364,7 +2364,7 @@ static void rank_draw(int n, float x, float y, float h) {
     text_draw(s, x + o[i][0], ty + o[i][1], px, 800, WHITE_A(150), -8, 0, ALIGN_RIGHT);
   text_draw(s, x, ty, px, 800, RGB(0x12, 0x12, 0x14), -8, 0, ALIGN_RIGHT);
 }
-#if SB_WINDOWED
+#if SB_WINDOWED || SB_REMOTE_PAD
 static void spot_focus(int a, int c) {
   (void)a;
   (void)c;
@@ -2391,9 +2391,9 @@ static void hero_draw(Board *b) {
                   RGBA(18, 18, 20, (int)(255 * b->spotA.v))); /* painted once, one quad */
   if (spot1(b))
     dots_draw(b);
-#if SB_WINDOWED
+#if SB_WINDOWED || SB_REMOTE_PAD
   if (spot1(b) && b->nfeat) {
-    hit_add(260, 170, SB_W - 520, 460, spot_focus, NULL, 0, 0);
+    hit_control(!topNav.active && spotOn(b), NULL, 260, 170, SB_W - 520, 460, spot_focus, NULL, 0, 0);
     if (!spotOn(b))
       hit_peek_last();
   } /* a desktop: the spotlight is clicked (from the rows: brought back first) */
@@ -3676,6 +3676,14 @@ static void card_hit(float x, float y, float w, float h, int ri, int col) {
   }
 #endif
   hit_add(x, y, w, h, card_focus, NULL, ri, col);
+#if SB_REMOTE_PAD
+  Board *b = cur();
+  if (b && ri >= 0 && ri < b->n) {
+    Row *row = &b->rows[ri];
+    mp_binding(focusOn(b) && b->rowIdx == ri && row->col == col,
+               col >= 0 && col < row->items.n ? row->items.items[col].name : NULL);
+  }
+#endif
 }
 
 static void card_peek(Board *b, const Row *r, int ri, int i, float x, float cw, int opens) {

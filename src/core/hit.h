@@ -3,6 +3,12 @@
    without act a click is the OK key). A shield absorbs clicks (a sheet's body). */
 #ifndef SB_HIT_H
 #define SB_HIT_H
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#define hit_control(selected, label, ...) do { hit_add(__VA_ARGS__); mp_binding(selected,label); } while (0)
+#else
+#define hit_control(selected, label, ...) hit_add(__VA_ARGS__)
+#endif
 typedef void (*HitFn)(int a, int b);
 typedef struct {
   float x, y, w, h;

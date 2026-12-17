@@ -4,11 +4,29 @@ La app se instala con el identificador `tv.mpgc.app`. Origin conserva sus datos.
 
 ## Uso con el mando
 
-- Inicio, las plataformas y la guía usan UIKit, el motor de foco de tvOS y carátulas que responden al dedo. Se respeta Reducir movimiento. Las fichas, las secciones de películas, series y anime, el reproductor y los ajustes conservan las pantallas de Origin.
+- Inicio y los catálogos de plataformas usan colecciones de UIKit. Al descansar sobre una carátula, se abre en horizontal. Si hay tráiler, se reproduce en silencio mediante AVFoundation. Reducir movimiento desactiva esta animación en Inicio.
+- Películas, Series y Anime conservan la distribución de Origin. La fila, la expansión de la portada, la sinopsis, el reparto, las temporadas, los episodios, las reseñas y los menús siguen sus modelos originales. La previsualización depende de las preferencias del perfil y de que exista un vídeo reproducible.
+- El botón central abre el elemento. La pulsación larga conserva las acciones de Origin. El botón Atrás cierra el panel o recupera el nivel anterior. En las vistas nativas la sensibilidad depende del motor de foco de tvOS. El ajuste de gestos del motor antiguo solo afecta a la entrada que aún pasa por SDL.
 - En una plataforma, filtra por formato y género, cambia el orden o busca en los títulos recibidos. **Todo** borra los filtros. **Inicio** o Atrás vuelve al selector. Tras vincular tu cuenta, **Inicio → Filas de mis complementos** abre la portada clásica. Pulsa Atrás desde su barra superior para salir.
 - En **En directo**, elige una emisión actual. También puedes buscar por canal o por programa y consultar los siguientes horarios. Deportes se identifica por categoría y palabras del título, por lo que puede incluir repeticiones. **Mis canales** abre las fuentes de TV de los complementos compatibles cuando existen.
 - Los listados de [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) y del [complemento de plataformas](https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json) contienen metadatos de terceros. La primera página de cada tipo puede omitir títulos, incluir otros países o mostrar títulos en inglés. La disponibilidad de reproducción depende de las fuentes configuradas.
 - [TDTChannels](https://www.tdtchannels.com/) aporta la lista pública de canales y la guía XMLTV. Al elegir una emisión se comprueban hasta cuatro manifiestos HTTPS del canal y se entrega al reproductor el que anuncia el mayor ancho de banda. El servidor puede imponer restricciones y una respuesta válida no garantiza la reproducción completa. Usa solo fuentes autorizadas. El uso de P2P puede exponer tu dirección IP a otros participantes.
+
+## Arquitectura de la interfaz
+
+[MPGCTV.m](../src/platform/tvos/MPGCTV.m) gestiona Inicio, la guía y los catálogos por proveedor. [NativeScene.m](../src/platform/tvos/NativeScene.m) reutiliza vistas de UIKit para las demás pantallas. Los modelos C comparten geometría, imágenes, textos y estado de selección. UIKit mantiene los botones, el foco, las carátulas, las etiquetas y los paneles. El motor de Origin conserva el orden de navegación y el diseño de cada pantalla. Al añadir una acción, registra su rectángulo, su estado de foco y su nombre accesible con `hit_control` o `mp_player_target`.
+
+Los directos HLS de la guía se abren en AVPlayerViewController. La opción **Abrir con controles avanzados** cambia al reproductor de Origin. Para películas, episodios, enlaces P2P y subtítulos avanzados se mantienen libmpv y la capa de vídeo de SDL/OpenGL. Los controles de reproducción usan UIKit, SF Symbols y UIProgressView. Los efectos de composición que aún requieren la GPU, el arranque y determinados recursos gráficos conservan código de Origin. Algunos diálogos agrupan varias acciones en un destino de foco y se manejan con la lógica direccional original.
+
+## Pruebas en Apple TV
+
+Usa un perfil de prueba para evitar que las pruebas de reproducción modifiquen el historial personal.
+
+1. Abre Películas y baja a una fila. Pasa de una carátula a otra y comprueba que la ficha horizontal y el tráiler corresponden al mismo título.
+2. En una serie, elige una temporada y un episodio. Abre las fuentes y vuelve atrás. Verifica que el mando regresa al episodio correcto.
+3. Recorre Anime, Mi lista, Buscar y Ajustes. Abre el teclado y ciérralo. Verifica que el mando recupera el foco.
+4. Reproduce un archivo propio. Prueba pausa, avance, retroceso, audio y el panel de subtítulos. Comprueba también un directo, el cambio de reproductor y el regreso a la guía.
+5. Con una aplicación firmada que incluya el motor P2P, ejecuta `bash tests/mpgc/release.sh /ruta/a/Origin.app` para comprobar los componentes del paquete.
 
 ## Compilación personal en macOS
 

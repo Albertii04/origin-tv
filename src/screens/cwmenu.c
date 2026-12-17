@@ -656,7 +656,7 @@ static void draw_menu(void) {
       iy2 = 6 * o * (1 + 0.1f * (M.n - 1 - i));
     } /* leaving, they sink, the last ones furthest */
     if (M.open)
-      hit_add(x0, iy, W, IH, item_focus, item_act, i, 0);
+      hit_control(f, NULL, x0, iy, W, IH, item_focus, item_act, i, 0);
     if (ia < 1)
       gfx_opacity_push(ia);
     float ix = rtl ? x0 + W - 20 - 30 + nx : x0 + 20 + nx, ty = iy + iy2 + ny;

@@ -10,6 +10,9 @@ void gfx_xform_point(float *x, float *y);
 void hit_begin(void) {
   n = 0;
 }
+#if SB_REMOTE_PAD
+const Hit *mp_hit(int i) { return i >= 0 && i < n ? &hits[i] : NULL; }
+#endif
 int hit_count(void) {
   return n;
 }

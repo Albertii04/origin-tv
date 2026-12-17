@@ -1,5 +1,8 @@
 #include "core/file_read.h"
 #include "platform/plat.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "ui/text.h"
 #include "ui/textcase.h"
 #include <SDL2/SDL.h>
@@ -1619,6 +1622,10 @@ float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t
       align = r ? ALIGN_LEFT : ALIGN_RIGHT;
   } /* (mirrored: laid out left to right, the mirror turns it) */
   float dx = align == ALIGN_CENTER ? -l->width / 2 : align == ALIGN_RIGHT ? -l->width : 0;
+
+#if SB_REMOTE_PAD
+  if (mp_text(utf8,x+dx,y,l->width,l->h,px,weight,color,tracking,align)) return l->width;
+#endif
   /* the bitmap is 2 px wider on the left (glyph overhang) */
   gfx_alpha_tex_uv(l->tex, x + dx - 2.0f / sscale, y, (float)l->w, (float)l->h, color, l->u0, l->v0, l->u1, l->v1);
   return l->width;

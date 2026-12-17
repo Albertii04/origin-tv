@@ -1,4 +1,4 @@
-# tvOS, 15 or later, sideloaded: Origin, the binary in Origin.app (packaging/tvos/pack.sh). Sourced by tools/build.sh.
+# tvOS, 17 or later, sideloaded: Origin, the binary in Origin.app (packaging/tvos/pack.sh). Sourced by tools/build.sh.
 # TVOS_SLICE=device (default: an Apple TV, arm64) or simulator (Xcode's, on an Apple Silicon Mac). Needs
 # tools/apple/build-deps.sh tvos (or tvsimulator) first. SDL, curl and OpenSSL are linked static. libmpv is not linked: it
 # is Frameworks/libmpv.dylib in the package (MPVKit's mpv, tools/apple/build-deps.sh), which video_apple.c loads at run time.
@@ -22,7 +22,7 @@ webp_skip() { case "$1" in *_sse*) return 0;; esac; return 1; }
 TFLAGS="-DGL_SILENCE_DEPRECATION -I$IBS/include -Wno-sign-compare -Wno-unused-function -Wno-deprecated-declarations"
 LIBS="-L$IBS/lib -lSDL2 -lcurl -lssl -lcrypto -liconv -lz -lc++ -framework UIKit -framework Foundation \
   -framework OpenGLES -framework QuartzCore -framework MediaPlayer -framework CoreGraphics -framework CoreAudio -framework AudioToolbox \
-  -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMedia -framework CoreVideo \
+  -framework AVKit -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMedia -framework CoreVideo \
   -framework CoreBluetooth -framework Metal -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers \
   -framework CoreFoundation -Wl,-rpath,@executable_path/Frameworks"
 

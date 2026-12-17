@@ -1251,7 +1251,7 @@ static void draw(void) {
   int keys = show_keys();
   gfx_ring(qx, qy, 552, 76, 20, act && S.zone == QUERY_FIELD ? 3 : 1, act && S.zone == QUERY_FIELD ? ACC : WHITE_A(26));
   if (query_is_field())
-    hit_add(qx, qy, 552, 76, query_focus, query_activate, 0, 0);
+    hit_control(act && S.zone == QUERY_FIELD, T("Search"), qx, qy, 552, 76, query_focus, query_activate, 0, 0);
   if (!keys && S.q[0]) {
     float bx = rtl ? qx : qx + 500;
     icon_draw("ph_close", bx + 14, qy + 26, 24, WHITE_A(191));
@@ -1290,7 +1290,7 @@ static void draw(void) {
     for (int i = 0; i < NK + 3; i++) {
       float x, y, w;
       key_rect(i, &x, &y, &w);
-      hit_add(x, y, w, 66, key_focus, NULL, i, 0);
+      hit_control(act && S.zone == 0 && key_at(S.kr, S.kc) == i, NULL, x, y, w, 66, key_focus, NULL, i, 0);
       gfx_rrect(x, y, w, 66, 14, WHITE_A(15));
     } /* every key's plate, under the accent too: no hole where it glides to */
     if (act && S.zone == 0) {
@@ -1370,7 +1370,7 @@ static void draw(void) {
     float cx = rtl ? rx - GRID_W : rx + GRID_W - cwid, cy = ry - 12;
     int f = act && S.zone == LIVE_CHIP;
     float nx = f ? nudge_x(&S.nudge) : 0;
-    hit_add(cx, cy, cwid, chh, chip_focus, chip_click, 0, 0);
+    hit_control(f, NULL, cx, cy, cwid, chh, chip_focus, chip_click, 0, 0);
     gfx_rrect(cx + nx, cy, cwid, chh, chh / 2, liveOnly ? ACC : WHITE_A(18));
     if (f)
       gfx_ring(cx + nx - 3, cy - 3, cwid + 6, chh + 6, chh / 2 + 3, 3, WHITE_A(255));
@@ -1407,7 +1407,7 @@ static void draw(void) {
       int f = act && S.zone == 1 && i == S.si;
       float x = rtl ? rx - xs[i] - S.sugX.v - ws[i] : rx + xs[i] + S.sugX.v, h = 20 + text_line_height(24);
       float nx = f ? nudge_x(&S.nudge) : 0;
-      hit_add(x, ry, ws[i], h, sug_focus, NULL, i, 0);
+      hit_control(f, NULL, x, ry, ws[i], h, sug_focus, NULL, i, 0);
       gfx_rrect(x + nx, ry, ws[i], h, 24, f ? WHITE_A(255) : WHITE_A(18));
       text_draw(S.sug[i], x + 20 + nx, ry + 10, 24, 600, f ? RGB(17, 17, 17) : WHITE_A(209), 0, ws[i] - 40, ALIGN_LEFT);
     }
@@ -1437,7 +1437,7 @@ static void draw(void) {
         if (pass && hp > 0)
           hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
         lift_end(lk, x, y, tw, th, 16);
-        hit_add(x, y, tw, th, res_focus, NULL, i, 0);
+        hit_control(i == fi, it->name, x, y, tw, th, res_focus, NULL, i, 0);
         continue;
       }
       const TmdbLoc *L = tmdb_loc(it->type, it->id, 1); /* translated poster and name, in place when they land */
@@ -1459,7 +1459,7 @@ static void draw(void) {
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);
-      hit_add(x, y, tw, th + 12 + 32, res_focus, NULL, i, 0);
+      hit_control(i == fi, it->name, x, y, tw, th + 12 + 32, res_focus, NULL, i, 0);
       text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + tw - 2 : x + 2, y + th + 12, 25, 600,
                 pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al);
     }

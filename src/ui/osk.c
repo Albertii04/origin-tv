@@ -24,6 +24,9 @@ int osk_system(void) {
   return form_touch() || nkb_on();
 }
 void nkb_open(void) {
+#if SB_REMOTE_PAD
+  mp_keyboard(1);
+#endif
   SDL_Rect rect = { 0, 0, 10, 10 }; /* (nothing of the page needs to be lifted above a keyboard: it fills the screen) */
   SDL_SetTextInputRect(&rect);
   nkbSeen = 0;
@@ -38,6 +41,9 @@ void osk_system_open(void) {
 void nkb_close(void) {
   if (SDL_IsTextInputActive())
     SDL_StopTextInput();
+#if SB_REMOTE_PAD
+  mp_keyboard(0);
+#endif
 }
 int nkb_lost(void) {
   if (!SDL_IsTextInputActive())

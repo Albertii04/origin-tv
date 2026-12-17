@@ -910,7 +910,7 @@ static void draw(void) {
       if (pass && hp > 0)
         hold_trace_draw(x, y, CARD_W, CARD_H, CARD_R, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, CARD_W, CARD_H, CARD_R);
-      hit_add(x, y, CARD_W, CARD_H, sim_focus, NULL, i, 0);
+      hit_control(G.idx == i, G.items.items[i].name, x, y, CARD_W, CARD_H, sim_focus, NULL, i, 0);
     }
   gfx_offset_pop();
   gfx_opacity_pop();

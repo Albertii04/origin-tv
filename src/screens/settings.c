@@ -3694,7 +3694,7 @@ static void draw(void) {
 #if SB_PRECISE_POINTER_NAV
       hit_add(cx, S.catY[i], CATW, 64, settings_hover, settings_click, i, SCROLL_CATEGORIES);
 #else
-      hit_add(cx, S.catY[i], CATW, 64, cat_focus, NULL, i, 0);
+      hit_control(f, NULL, cx, S.catY[i], CATW, 64, cat_focus, NULL, i, 0);
 #endif
 #if SB_PRECISE_POINTER_NAV
     if (S.zone != 2 && i != S.cat && app_ptr_hovers(settings_hover, i))
@@ -3760,7 +3760,7 @@ static void draw(void) {
 #if SB_PRECISE_POINTER_NAV
         hit_act(clx, ry, CLW, S.optH[i], settings_click, i, SCROLL_OPTIONS);
 #else
-        hit_add(clx, ry, CLW, S.optH[i], opt_focus, NULL, i, 0);
+        hit_control(f, NULL, clx, ry, CLW, S.optH[i], opt_focus, NULL, i, 0);
 #endif
       float nx = f && S.zone == 1 ? nudge_x(&S.nudge) : 0, ny = f && S.zone == 1 ? nudge_y(&S.nudge) : 0;
       draw_row(&c->opts[i], i, clx, ry, S.optH[i], f, nx, ny);
@@ -3814,7 +3814,7 @@ static void draw(void) {
 #if SB_PRECISE_POINTER_NAV
         hit_act(clx, y, CLW, 68, settings_click, j, SCROLL_CHOICES);
 #else
-        hit_add(clx, y, CLW, 68, pick_focus, NULL, j, 0);
+        hit_control(f, NULL, clx, y, CLW, 68, pick_focus, NULL, j, 0);
 #endif
       gfx_opacity_push(e);
       char ob[160];

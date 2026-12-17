@@ -1,3 +1,6 @@
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/atlas.h"
 #include "ui/etc.h"
@@ -720,6 +723,10 @@ static void quad(int prog, GLuint tex, float x, float y, float w, float h, float
 static int invisible(uint32_t c);
 void gfx_alpha_tex_rot(GLuint tex, float x, float y, float w, float h, float deg, uint32_t c, float u0, float v0,
                        float u1, float v1) {
+#if SB_REMOTE_PAD
+  if (mp_picture(tex,x,y,w,h,0,c,u0,v0,u1,v1,deg)) return;
+#endif
+
   if (!tex || invisible(c))
     return;
   if (P_ALPHA != curProg || tex != curTex || nvtx + 6 > MAX_VTX) {
@@ -970,11 +977,19 @@ static void plain(float x, float y, float w, float h, uint32_t c00, uint32_t c10
   quad(P_PLAIN, 0, x, y, w, h, 0, 0, 0, 0, c00, c10, c01, c11, 0, 0, 1, 1);
 }
 void gfx_rect(float x, float y, float w, float h, uint32_t c) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,0,c,c,0,0,0)) return;
+#endif
+
   if (invisible(c) || clipped_out(x, y, w, h))
     return;
   plain(x, y, w, h, c, c, c, c);
 }
 void gfx_rrect(float x, float y, float w, float h, float r, uint32_t c) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,r,c,c,0,0,0)) return;
+#endif
+
   if (invisible(c) || clipped_out(x, y, w, h))
     return;
   if (r <= 0) {
@@ -985,6 +1000,10 @@ void gfx_rrect(float x, float y, float w, float h, float r, uint32_t c) {
     quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, c, c, c, c, 0, 0, 1, 1);
 }
 void gfx_hole(float x, float y, float w, float h, float r, float a) {
+#if SB_REMOTE_PAD
+  mp_cutout(x,y,w,h,r,a);
+#endif
+
   if (a <= 0.001f || clipped_out(x, y, w, h))
     return;
   gfx_flush();
@@ -1024,6 +1043,10 @@ void gfx_restore_state(void) {
 }
 #endif
 void gfx_rrect_v(float x, float y, float w, float h, float r, uint32_t t, uint32_t b) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,r,t,b,0,0,0)) return;
+#endif
+
   if ((invisible(t) && invisible(b)) || clipped_out(x, y, w, h))
     return;
   if (r <= 0) {
@@ -1034,6 +1057,10 @@ void gfx_rrect_v(float x, float y, float w, float h, float r, uint32_t t, uint32
     quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, t, t, b, b, 0, 0, 1, 1);
 }
 void gfx_rrect_h(float x, float y, float w, float h, float r, uint32_t l, uint32_t rt) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,r,l,rt,1,0,0)) return;
+#endif
+
   if ((invisible(l) && invisible(rt)) || clipped_out(x, y, w, h))
     return;
   if (r <= 0) {
@@ -1044,6 +1071,10 @@ void gfx_rrect_h(float x, float y, float w, float h, float r, uint32_t l, uint32
     quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, l, rt, l, rt, 0, 0, 1, 1);
 }
 void gfx_ring(float x, float y, float w, float h, float r, float t, uint32_t c) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,r,c,c,0,t,0)) return;
+#endif
+
   if (invisible(c) || clipped_out(x, y, w, h))
     return;
   if (!nine(CK_RING, x, y, w, h, r, t, 0, c, c, c, c))
@@ -1067,6 +1098,10 @@ float gfx_opacity_now(void) {
   return curOpac;
 }
 void gfx_shadow(float x, float y, float w, float h, float r, float blur, uint32_t c) {
+#if SB_REMOTE_PAD
+  if (mp_shape(x,y,w,h,r,c,c,0,0,blur)) return;
+#endif
+
   if (invisible(c) || clipped_out(x - blur, y - blur, w + 2 * blur, h + 2 * blur))
     return;
   if (!nine(CK_SHADOW, x, y, w, h, r, 0, blur, c, c, c, c))
@@ -1191,6 +1226,10 @@ static GLuint pool_take(int w, int h, int ch, int lin) {
   return 0;
 }
 void gfx_tex_recycle(GLuint t, int w, int h, int ch, int linear) {
+#if SB_REMOTE_PAD
+  mp_pixels_drop(t);
+#endif
+
   if (!t)
     return;
   if (curTex == t)
@@ -1289,6 +1328,10 @@ done:
   fprintf(stderr, "[gfx] compressed pictures: %s\n", etcCaps & 1 ? "ETC2" : etcCaps & 2 ? "ETC1" : "off");
 }
 int gfx_etc_caps(void) {
+#if SB_REMOTE_PAD
+  return 0; /* The native image cache needs decoded pixels. */
+#endif
+
   if (etcCaps < 0)
     etc_detect();
   return etcCaps;
@@ -1340,6 +1383,10 @@ GLuint gfx_tex_create(const unsigned char *px, int w, int h, int ch, int linear)
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, f, GL_UNSIGNED_BYTE, px);
       }
+
+#if SB_REMOTE_PAD
+  mp_pixels(t,px,w,h,ch);
+#endif
       return t;
     }
   }
@@ -1348,6 +1395,10 @@ GLuint gfx_tex_create(const unsigned char *px, int w, int h, int ch, int linear)
   glBindTexture(GL_TEXTURE_2D, t);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   glTexImage2D(GL_TEXTURE_2D, 0, f, w, h, 0, f, GL_UNSIGNED_BYTE, px);
+
+#if SB_REMOTE_PAD
+  mp_pixels(t,px,w,h,ch);
+#endif
   treg_add(t, w, h, ch);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
@@ -1383,6 +1434,10 @@ float gfx_tex_fade(GLuint t) {
   return 1 - (1 - x) * (1 - x); /* ease out */
 }
 void gfx_tex_free(GLuint t) {
+#if SB_REMOTE_PAD
+  mp_pixels_drop(t);
+#endif
+
   if (!t)
     return;
   if (curTex == t)
@@ -1447,6 +1502,10 @@ void gfx_image(GLuint tex, float x, float y, float w, float h, float r, uint32_t
       r = treg[ti].corner * w / (treg[ti].w * (su > 0.001f ? su : 1.0f));
     }
   }
+
+#if SB_REMOTE_PAD
+  if (mp_picture(tex,x,y,w,h,r,tint,u0,v0,u1,v1,0)) return;
+#endif
   float m = r + 2; /* a big rounded picture (a sheet's glass): the rounded program only on its rim, the plain one inside
                       (the same pixels: coverage is 1 there) */
   if (r > 0 && w > 4 * m && h > 4 * m && w * h > 120000.0f && (tint >> 24) == 255 &&
@@ -1475,11 +1534,19 @@ void gfx_image(GLuint tex, float x, float y, float w, float h, float r, uint32_t
    layout units in front, drawn as a fine grid of quads so it keeps its perspective */
 void gfx_alpha_tex_uv(GLuint tex, float x, float y, float w, float h, uint32_t c, float u0, float v0, float u1,
                       float v1) {
+#if SB_REMOTE_PAD
+  if (mp_picture(tex,x,y,w,h,0,c,u0,v0,u1,v1,0)) return;
+#endif
+
   if (!tex || invisible(c) || clipped_out(x, y, w, h))
     return;
   quad(P_ALPHA, tex, x, y, w, h, 0, 0, 0, 0, c, c, c, c, u0, v0, u1, v1);
 }
 void gfx_tex_update(GLuint t, const unsigned char *px, int x, int y, int w, int h, int ch) {
+#if SB_REMOTE_PAD
+  mp_pixels_write(t,px,x,y,w,h,ch);
+#endif
+
   gfx_flush(); /* what is queued draws first (each flush binds its own texture again) */
   GLenum f = ch == 1 ? GL_ALPHA : ch == 3 ? GL_RGB : GL_RGBA;
   glBindTexture(GL_TEXTURE_2D, t);
@@ -1487,6 +1554,10 @@ void gfx_tex_update(GLuint t, const unsigned char *px, int x, int y, int w, int 
   glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, f, GL_UNSIGNED_BYTE, px);
 }
 void gfx_alpha_tex(GLuint tex, float x, float y, float w, float h, uint32_t c) {
+#if SB_REMOTE_PAD
+  if (mp_picture(tex,x,y,w,h,0,c,0,0,1,1,0)) return;
+#endif
+
   if (!tex || invisible(c) || clipped_out(x, y, w, h))
     return;
   quad(P_ALPHA, tex, x, y, w, h, 0, 0, 0, 0, c, c, c, c, 0, 0, 1, 1);
@@ -1679,6 +1750,10 @@ void gfx_target_end(void) {
   apply_clip();
 }
 int gfx_layer_begin(GfxLayer *l, unsigned sig) {
+#if SB_REMOTE_PAD
+  if (mp_scene_visible()) return l->open = -1;
+#endif
+
   int vx, vy, vw, vh, w, h;
   l->last = frameCounter;
   layer_note(l);

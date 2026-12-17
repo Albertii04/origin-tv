@@ -858,7 +858,7 @@ static void draw(void) {
           gfx_rrect(x + 6 + nx, sy + 6 + ny, sw - 12, sh - 12, (sh - 12) / 2, foc ? WHITE_A(255) : WHITE_A(40));
         text_draw(N[i], x + sw / 2 + nx, sy + sh / 2 - text_line_height(30) / 2 + ny, 30, 700,
                   sel && foc ? INK : sel ? WHITE_A(255) : WHITE_A(150), 0, 0, ALIGN_CENTER);
-        hit_add(x, sy, sw, sh, NULL, sw_act, i, 0);
+        hit_control(foc && i == L.svc, NULL, x, sy, sw, sh, NULL, sw_act, i, 0);
       }
       gfx_opacity_pop();
     }
@@ -928,7 +928,7 @@ static void draw(void) {
       } else
         snprintf(shown, sizeof shown, "%s", v);
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
-      hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
+      hit_control(foc, f ? T("Password") : T("Email"), fx, y, fW, lin, zone_focus, NULL, f, 0);
       lpill(fx + nx, y + ny, fW, lin, 14, foc, 4 + f);
       if (foc && L.editing && !rtl) { /* what is selected, under the words */
         const char *line = edit_line();
@@ -958,7 +958,7 @@ static void draw(void) {
       const char *lbl = T("Sign in");
       float bw = text_width(lbl, 29, 700, 0.2f) + 92, bh = 16 * 2 + text_line_height(29), bxx = fx + fW / 2 - bw / 2;
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
-      hit_add(bxx, y, bw, bh, zone_focus, NULL, 2, 0);
+      hit_control(foc, NULL, bxx, y, bw, bh, zone_focus, NULL, 2, 0);
       lpill(bxx + nx, y + ny, bw, bh, bh / 2, foc, 6);
       text_draw(lbl, bxx + bw / 2 + nx, y + 16 + ny, 29, 700, foc ? INK : WHITE_A(255), 0.2f, 0, ALIGN_CENTER);
       y += bh + 16;

@@ -2,7 +2,7 @@
 
 <img src="packaging/tvos/MPGC-Small.png" alt="MPGC.TV" width="240">
 
-Versión personal para Apple TV basada en [Origin](https://github.com/betterstremio/origin). Inicio, selección de plataformas y guía de TV con controles de UIKit. Conserva el reproductor y los complementos de Origin. La rama de desarrollo es **tvos/native**.
+Versión personal para Apple TV basada en [Origin](https://github.com/betterstremio/origin). Inicio, plataformas, guía, fichas, episodios y controles de reproducción con UIKit. Conserva el reproductor y los complementos de Origin. La rama de desarrollo es **tvos/native**.
 
 [Uso, compilación y actualización de MPGC.TV](docs/MPGC-TV.md)
 

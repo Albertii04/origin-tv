@@ -456,7 +456,7 @@ static void draw(void) {
       else
         add_tile(px, y, D, P.foc[i]);
       if (P.open)
-        hit_add(px, y, D, D, h_foc, h_act, i, 0);
+        hit_control(P.idx == i, real ? p.name : NULL, px, y, D, D, h_foc, h_act, i, 0);
     }
   } else {
     static const char *const L[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK" };
@@ -483,7 +483,7 @@ static void draw(void) {
       text_draw(L[i], x + KW / 2, y + KH / 2 - text_line_height((int)(36 * K)) / 2, (int)(36 * K), 700,
                 foc ? RGB(10, 10, 16) : WHITE_A(235), 0, 0, ALIGN_CENTER);
       if (P.open)
-        hit_add(x, y, KW, KH, h_foc, h_act, i, 0);
+        hit_control(foc, L[i], x, y, KW, KH, h_foc, h_act, i, 0);
     }
   }
   gfx_opacity_pop();

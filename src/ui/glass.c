@@ -1,3 +1,6 @@
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "ui/glass.h"
 #include "core/app.h"
 #include <math.h>
@@ -138,6 +141,10 @@ void sglass_tick(SGlass *g, float dt) {
   tween_tick(&g->a, dt);
 }
 void sglass_draw(const SGlass *g, float x, float y, float w, float h, float r) {
+#if SB_REMOTE_PAD
+  if (mp_material(x, y, w, h, r))
+    return;
+#endif
   if (!(g->ok && g->a.v >= 0.999f && gfx_opacity_now() >= 0.999f))
     gfx_rrect(x, y, w, h, r, SHEET); /* (under the glass once it is fully in: hidden) */
   if (g->ok && g->a.v > 0.001f)

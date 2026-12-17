@@ -1,3 +1,6 @@
+#if SB_REMOTE_PAD
+#include "platform/tvos/NativeScene.h"
+#endif
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
 #include "core/subedge.h"
@@ -9177,6 +9180,10 @@ static void draw_osd(void) {
     int hov = MAC_UI && P.hvOn; /* the pointer on the bar: the track thickens, as a Mac's slider does */
     float th = MAC_UI ? (f || sk || hov ? 8 : 5) : f || sk ? 10 : 6;
     float tx = og.tx, tw = og.tw, ty = trkC - th / 2;
+#if SB_REMOTE_PAD
+    if (P.mode == 1)
+      mp_player_target(tx, ty - 22, tw, 50, 2, 0, f, c1);
+#endif
     text_draw(c1, og.timeL, barTop, og.tsz, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
     text_draw(c2, og.timeR, barTop, og.tsz, 600, WHITE_A(184), 0, 0, ALIGN_RIGHT);
     gfx_rrect(tx, ty, tw, th, 3, WHITE_A(51));
@@ -9193,12 +9200,17 @@ static void draw_osd(void) {
       for (int i = 0; i < 3; i++)
         if (segs[i].has) {
           float a = (float)(segs[i].s / d), w = (float)((segs[i].e - segs[i].s) / d);
+          if (a >= 1 || a < 0 || w <= 0)
+            continue;
           if (w < 0.004f)
             w = 0.004f;
-          gfx_rrect(tx + tw * a, ty, tw * w, th, 3, WHITE_A(128));
+          gfx_rrect(tx + tw * a, ty, tw * fminf(w, 1 - a), th, 3, WHITE_A(128));
         }
     }
-    gfx_rrect_h(tx, ty, tw * p, th, 3, ACC, ACC2);
+#if SB_REMOTE_PAD
+    if (!mp_progress(tx, ty, tw, th, p, ACC))
+#endif
+      gfx_rrect_h(tx, ty, tw * p, th, 3, ACC, ACC2);
     float kx = tx + roundf(tw * p);
     if (P.knA.v > 0.001f) {
       gfx_opacity_push(P.knA.v);
@@ -9289,6 +9301,10 @@ static void draw_osd(void) {
     for (int i = 0; i < P.nbtn; i++) {
       float sz = P.btns[i].w, x = P.btns[i].x, y = P.btns[i].y;
       int f = i == fi;
+#if SB_REMOTE_PAD
+      if (P.mode == 1 || (P.mode == 2 && P.tray.onBtn))
+        mp_player_target(x, y, sz, sz, 1, i, f, i ? P.btns[i].lb : paused() ? T("Play") : T("Pause"));
+#endif
       if (!f && !MAC_UI)
         lglass_shell(x, y, sz, sz, sz / 2, RGBA(16, 16, 24, 90), 0.85f); /* glass at rest */
       float isz = P.btns[i].big ? 48 : 34;
@@ -9300,7 +9316,11 @@ static void draw_osd(void) {
         cc_icon(ix, iy, isz, ic, f && !MAC_UI ? ACC : RGBA(30, 30, 34, 235));
         continue;
       }
-      icon_draw(!strcmp(P.btns[i].id, "pp") ? (paused() ? "p_play" : "p_pause") : P.btns[i].icon, ix, iy, isz, ic);
+      const char *glyph = !strcmp(P.btns[i].id, "pp") ? (paused() ? "p_play" : "p_pause") : P.btns[i].icon;
+#if SB_REMOTE_PAD
+      if (!mp_symbol(glyph, ix, iy, isz, ic))
+#endif
+        icon_draw(glyph, ix, iy, isz, ic);
     }
     gfx_offset_pop();
     gfx_opacity_pop();
@@ -10165,6 +10185,29 @@ void player_draw(void) {
     ph_gest_draw();
     play_hold_draw();
     draw_tray();
+#if SB_REMOTE_PAD
+    if (P.mode == 2 && PG.tray && !P.tray.onBtn) {
+      for (int i = 0; i < PG.ntab && i < P.tray.ntabs; i++)
+        mp_player_target(PG.tabX[i], PG.tabY, PG.tabW[i], PG.tabH, 3, i, P.tray.zone == 1 && i == P.tray.tab, NULL);
+      if (PG.src && src_tray()) {
+        for (int i = 0; i < SR.n; i++) {
+          float y = PG.srcTop + SR.r[i].y - SR.y.v;
+          if (y + SR.r[i].h > PG.srcTop && y < PG.srcTop + SRC_VH && src_focusable(i))
+            mp_player_target(PG.srcX, y, SRC_RW, SR.r[i].h, 4, i, SR.idx == i && P.tray.zone != 1, NULL);
+        }
+      } else if (P.tray.ncols) {
+        for (int c = 0; c < P.tray.ncols; c++)
+          for (int i = 0; i < PG.nit[c] && i < P.tray.cols[c].n; i++)
+            if (focusable(&P.tray.cols[c].items[i]) && PG.itY[c][i] < PG.colBot && PG.itY[c][i] + PG.itH[c][i] > PG.colTop)
+              mp_player_target(PG.colX[c], PG.itY[c][i], PG.colW, PG.itH[c][i], 5 + c, i,
+                               P.tray.zone == 2 && c == P.tray.c && i == P.tray.r[c], NULL);
+      } else {
+        for (int i = 0; i < PG.nrow && i < P.tray.n; i++)
+          if (focusable(&P.tray.row[i]))
+            mp_player_target(PG.rowX[i], PG.rowY, PG.rowW[i], PG.rowH, 20, i, P.tray.zone == 0 && P.tray.idx == i, NULL);
+      }
+    }
+#endif
     vol_draw();
   } else if (P.artA.v < 0.999f)
     hand_draw();

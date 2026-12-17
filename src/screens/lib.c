@@ -703,7 +703,7 @@ static void draw(void) {
   for (int i = 0; i < NB; i++) {
     int f = L.zone == 0 && i == L.ri, open = is_open(i);
     float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w), bxn = f ? nx : 0, byn = f ? ny : 0;
-    hit_add(x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
+    hit_control(f, L.lbl[i], x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
     (void)open;
     uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
     float pad = 28, ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
@@ -775,7 +775,7 @@ static void draw(void) {
         int isF = L.zone == 1 && i == L.idx;
         if (isF != pass)
           continue;
-        hit_add(x, y0, LW, LH, card_focus, NULL, i, 0);
+        hit_control(isF, o->it.name, x, y0, LW, LH, card_focus, NULL, i, 0);
         float ia = 1, iy = 0;
         if (L.gridIn.on) {
           float t = L.gridIn.t - (c < 4 ? c * 0.03f : 0.12f);

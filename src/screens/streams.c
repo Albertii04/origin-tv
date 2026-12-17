@@ -1172,7 +1172,7 @@ static void draw_chip_row(float x0, float y, int rtl) {
     float cx = CHIP_X(xs[i], ws[i]), h = 56;
     float nx = f ? nudge_x(&S.nudge) : 0;
     cx += nx;
-    hit_add(cx, y, ws[i], h, chip_focus, chip_act, i, 0);
+    hit_control(f, lbl, cx, y, ws[i], h, chip_focus, chip_act, i, 0);
     uint32_t fg = f ? ACC_FG : cur ? WHITE_A(255) : WHITE_A(191);
     float ty = y + (h - text_line_height(24)) / 2;
     if (rtl) {
@@ -1297,7 +1297,7 @@ static void draw(void) {
       const char *lb = T(on ? "Watched" : "Mark as watched"); /* its Watched pill */
       float th = text_line_height(24), h = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22,
             px = rtl ? lx - ew - 20 - w : lx + ew + 20, py = y + th / 2 - h / 2, nx = f ? nudge_x(&S.nudge) : 0;
-      hit_add(px, py, w, h, NULL, ep_act, 0, 0);
+      hit_control(S.zone == 2, NULL, px, py, w, h, NULL, ep_act, 0, 0);
       gfx_offset_push(nx, 0);
       draw_pill(px, py, w, h, f, on ? acc_a(0.4f) : WHITE_A(20), on ? "check" : "eye", lb, rtl, al);
       gfx_offset_pop();
@@ -1321,7 +1321,7 @@ static void draw(void) {
       const char *lb = T("Show all sources");
       float th = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22, py = my + nl * 36 + 18,
             px = rtl ? lx - w : lx;
-      hit_act(px, py, w, th, show_all_act, 0, 0);
+      hit_control(S.zone != 2, lb, px, py, w, th, NULL, show_all_act, 0, 0);
       draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
     } else {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
@@ -1330,7 +1330,7 @@ static void draw(void) {
         const char *label = T("Try again");
         float w = text_width(label, 21, 600, 0) + 86;
         float px = rtl ? lx - 22 - w : lx + 22;
-        hit_act(px, 80, w, 44, retry_act, 0, 0);
+        hit_control(S.zone == 0, label, px, 80, w, 44, NULL, retry_act, 0, 0);
         draw_pill(px, 80, w, 44, S.zone == 0, WHITE_A(20), "restart", label, rtl, al);
       }
     }
@@ -1396,7 +1396,7 @@ a name line and two lines of words in the waiting look), fading down the list */
       text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
     int f = S.zone == 0 && i == S.idx;
     float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
-    hit_add(x0, iy, LW, ih, item_focus, item_act, i, S.rev);
+    hit_control(f, S.nm[i], x0, iy, LW, ih, item_focus, item_act, i, S.rev);
     const char *nm = S.nm[i];
     const char *ds = row_desc(i);
     const char *cache = stream_cache_icon(S.items[i]);

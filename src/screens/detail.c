@@ -2051,7 +2051,7 @@ static void draw_btns(float lx, int rtl) {
     } /* (an episode's reviews: its own Watched) */
     if (D.col < 2) {
       float hw = b->f ? BD + lw + 26 : BD;
-      hit_add(rtl ? x + BD - hw : x, 0, hw, BD, btn_focus, NULL, i, 0);
+      hit_control(D.zone == 0 && D.btnIdx == i, lbl, rtl ? x + BD - hw : x, 0, hw, BD, btn_focus, NULL, i, 0);
     }
     int eyeOn = DC.wNow;
     {
@@ -2064,7 +2064,11 @@ static void draw_btns(float lx, int rtl) {
       gfx_circle(x + BD / 2 + fo, BD / 2 + fy, BD / 2,
                  col_alpha(base, 1 - b->fb.v)); /* its own glass; the pill shows through once focused */
     uint32_t fg = b->f ? ACC_FG : WHITE_A(255);
-    icon_draw(icon, rtl ? x + BD - 21 - 34 + fo : x + 21 + fo, 21 + fy, 34, fg);
+    float iconX = rtl ? x + BD - 21 - 34 + fo : x + 21 + fo;
+#if SB_REMOTE_PAD
+    if (!mp_symbol(icon, iconX, 21 + fy, 34, fg))
+#endif
+      icon_draw(icon, iconX, 21 + fy, 34, fg);
     if (b->la.v > 0.001f) {
       float hk = b->kind == B_PLAY ? D.lblA.v : 0;
       gfx_opacity_push(b->la.v * (1 - hk));
@@ -2469,7 +2473,7 @@ static void draw(void) {
           if (FK[i] < 0.999f)
             gfx_opacity_pop();
           if (D.col < 1)
-            hit_add(PX(i), py, 140, 124 + 12 + 58, ppl_focus, NULL, i, 0);
+            hit_control(D.zone == 3 && D.pIdx == i, p->name, PX(i), py, 140, 124 + 12 + 58, ppl_focus, NULL, i, 0);
         }
       for (int i = 0; i < D.nppl; i++) {
         float ny_ = 0;
@@ -2539,7 +2543,7 @@ static void draw(void) {
       float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
       if (ea < 0.01f)
         continue;
-      hit_add(x, sy, ws[i], h, season_focus, season_act, i, 0);
+      hit_control(D.zone == 1 && cur, NULL, x, sy, ws[i], h, season_focus, season_act, i, 0);
       if (ea < 1)
         gfx_opacity_push(ea);
       gfx_rrect(x, sy, ws[i], h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
@@ -2612,7 +2616,7 @@ static void draw(void) {
         if (pass && hp <= 0)
           ep_hint(x, ey + 12, rtl); /* (Down: its reviews) */
         lift_end(lk, x, ey + 12, 589, 331, 18);
-        hit_add(x, ey + 12, 589, 331 + 18 + text_line_height(31), ep_focus, NULL, i, 0);
+        hit_control(D.zone == 2 && D.epIdx == i, js_str(D.eps[i], "name", js_str(D.eps[i], "title", "")), x, ey + 12, 589, 331 + 18 + text_line_height(31), ep_focus, NULL, i, 0);
       }
     gfx_offset_pop();
     gfx_opacity_pop();
