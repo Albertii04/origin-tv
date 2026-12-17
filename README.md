@@ -1,3 +1,15 @@
+# MPGC.TV
+
+<img src="packaging/tvos/MPGC-Small.png" alt="MPGC.TV" width="240">
+
+Versión personal para Apple TV basada en [Origin](https://github.com/betterstremio/origin). Inicio, selección de plataformas y guía de TV con controles de UIKit. Conserva el reproductor y los complementos de Origin. La rama de desarrollo es **tvos/native**.
+
+[Uso, compilación y actualización de MPGC.TV](docs/MPGC-TV.md)
+
+---
+
+## Proyecto original
+
 <p align="center"><img src="docs/banner.png" width="640" alt="Origin"></p>
 
 <p align="center">A fast, native app for your Stremio and Nuvio accounts and addons, written in C.<br>For LG webOS TVs, Android TV, Google TV, Fire TV, Android phones (beta), Windows, Macs (beta) and Samsung TVs (preview).</p>
