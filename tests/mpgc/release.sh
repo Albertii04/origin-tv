@@ -18,6 +18,8 @@ done
 test -s "$app/Frameworks/libmpv.dylib"
 test -s "$app/libsbengine.dylib"
 test ! -e "$app/qa.mp4"
+test ! -e "$app/english.mkv"
+test ! -e "$app/cast.mkv"
 bin="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
 codesign --verify --deep --strict "$app"
 xcrun vtool -show-build "$bin" | grep 'platform TVOS'
@@ -30,7 +32,7 @@ otool -L "$bin" | grep SwiftUI.framework
 for symbol in MPMediaBlock MPPreferencesController MPNavigationController MPResultGridController MPSheetController MPTimelineController videotoolbox-copy; do
   strings "$bin" | grep -Fx "$symbol"
 done
-if strings "$bin" | grep -E 'MP_QA|QA42|qaSaver|MPGC-test|https://test\.invalid/' >/dev/null; then
+if strings "$bin" | grep -E 'MP_QA|QA42|QAResponder|qaWinner|qaSaver|MPGC-test|https://test\.invalid/' >/dev/null; then
   echo 'Unexpected device test harness in release' >&2
   exit 1
 fi

@@ -39,7 +39,7 @@ int main(void) {
   assert(!mp_start_expired(1, 0, 1, 0, 17));
   assert(!mp_start_expired(1, 1, 0, 0, 9.9));
   assert(mp_start_expired(1, 1, 0, 0, 10));
-  assert(mp_retry_allowed(1, 10) && !mp_retry_allowed(2, 20) && !mp_retry_allowed(0, 3));
+  assert(mp_retry_allowed(10) && mp_retry_allowed(4) && !mp_retry_allowed(3));
   assert(mp_spanish_evidence("Castellano") > mp_spanish_evidence("🇬🇧 / 🇪🇸"));
   assert(mp_spanish_evidence("🇬🇧 / 🇪🇸") > mp_spanish_evidence("🇬🇧 🇯🇵 🇮🇹 🇵🇹 🇪🇸"));
   Stream first = {.title = "Title.2026.AMZN.WEB-DL.H265.Rip\n166 peers", .size = 4000000000.};

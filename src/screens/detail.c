@@ -42,7 +42,7 @@ extern int gfx_in_target(void);
 #include "core/reltime.h"
 
 #define EP_W 617.0f /* episode card 589 + gap */
-#define MAXBTN 9
+#define MAXBTN 10
 #define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
@@ -455,7 +455,11 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, NB_KIND };
+enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE,
+#if SB_REMOTE_PAD
+       B_AUDIO,
+#endif
+       NB_KIND };
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -467,6 +471,15 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;
   }
+#if SB_REMOTE_PAD
+  case B_AUDIO: {
+    *icon = "p_aud";
+    const char *code = audiolang_override(D.p.it.type, ID());
+    snprintf(out, cap, "%s", !strcmp(code, "eng") ? "Audio · Inglés" :
+             !strcmp(code, "spa") ? "Audio · Castellano" : "Idioma de audio");
+    break;
+  }
+#endif
   case B_SHUFFLE:
     *icon = "shuffle";
     snprintf(out, cap, "%s", T("Shuffle episodes"));
@@ -547,6 +560,10 @@ static void make_btns(void) {
   rsW = SB_W;
   rsGen = i18n_gen();
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
+#if SB_REMOTE_PAD
+  if (strcmp(D.p.it.type, "tv"))
+    kinds[n++] = B_AUDIO;
+#endif
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
@@ -644,6 +661,12 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
   return 1;
 }
 static void btn_act(int kind) {
+#if SB_REMOTE_PAD
+  if (kind == B_AUDIO) {
+    mp_title_audio(D.p.it.type, ID());
+    return;
+  }
+#endif
   if (kind == B_PLAY) {
     if (best_on() && strcmp(D.p.it.type, "tv"))
       play_best();
@@ -989,6 +1012,13 @@ static struct {
   const cJSON **eps; /* the season's episodes, made as they show */
 } DC;
 static void dc_check(void) {
+#if SB_REMOTE_PAD
+  static unsigned langVersion;
+  if (langVersion != audiolang_version()) {
+    langVersion = audiolang_version();
+    DC.ok = 0;
+  }
+#endif
   unsigned f = app_frame();
   if (f != DC.frame || !DC.ok) {
     DC.frame = f;

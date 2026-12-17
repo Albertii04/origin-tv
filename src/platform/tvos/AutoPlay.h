@@ -34,10 +34,9 @@ static inline int mp_spanish_evidence(const char *text) {
   return flags > 8 ? 1 : 2;
 }
 
-#define MP_CHECK_SECONDS 30
-#define MP_CHECK_RETRIES 2
-static inline int mp_retry_allowed(int retries, double left) {
-  return retries < MP_CHECK_RETRIES && left >= 4;
+#define MP_CHECK_SECONDS 45
+static inline int mp_retry_allowed(double left) {
+  return left >= 4;
 }
 
 // A tracker list is not a new source. Keep file indices distinct for packs.

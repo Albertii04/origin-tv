@@ -330,4 +330,5 @@ int main(void) {
   assert(calls == 1 && !F.on && strstr(lastTitle, "seeds"));
   p2pOk = 0;
   puts("early autoplay flow passed");
+  return 0;
 }

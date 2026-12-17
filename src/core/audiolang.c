@@ -65,6 +65,42 @@ static int title_key(const char *type, const char *id, char *out, size_t cap) {
   }
   return 0; /* kitsu, mal and addon ids: no lookup (an anime id alone doesn't say the sound is Japanese) */
 }
+#if SB_REMOTE_PAD
+#include "core/prof.h"
+static void audio_key(const char *type, const char *id, char key[128]) {
+  char title[80];
+  if (!title_key(type, id, title, sizeof title))
+    snprintf(title, sizeof title, "%s", id);
+  snprintf(key, 128, "%d/%s/%s", prof_current(), type, title);
+}
+const char *audiolang_override(const char *type, const char *id) {
+  if (!type || !id || !*id)
+    return "";
+  char key[128];
+  audio_key(type, id, key);
+  cJSON *item = cJSON_GetObjectItemCaseSensitive(store_node("mpTitleAudio"), key);
+  return cJSON_IsString(item) ? item->valuestring : "";
+}
+void audiolang_set_override(const char *type, const char *id, const char *code) {
+  if (!type || !id || !*id || !code)
+    return;
+  char key[128];
+  audio_key(type, id, key);
+  cJSON *o = store_node("mpTitleAudio");
+  if (!cJSON_IsObject(o))
+    o = cJSON_CreateObject();
+  if (!o)
+    return;
+  cJSON_DeleteItemFromObjectCaseSensitive(o, key);
+  if (*code) {
+    if (cJSON_GetArraySize(o) >= KEEP_MAX)
+      cJSON_DeleteItemFromArray(o, 0);
+    cJSON_AddStringToObject(o, key, code);
+  }
+  store_set_node("mpTitleAudio", o);
+  ++ver;
+}
+#endif
 static cJSON *kept(void) {
   cJSON *o = store_node("origLangs");
   if (!cJSON_IsObject(o)) {
@@ -188,6 +224,13 @@ void audiolang_prefetch(const char *type, const char *id) {
 }
 void audiolang_for(const char *type, const char *id, char pri[4], char fb[4]) {
   pri[0] = fb[0] = 0;
+#if SB_REMOTE_PAD
+  const char *override = audiolang_override(type, id);
+  if (*override) {
+    snprintf(pri, 4, "%s", override);
+    return;
+  }
+#endif
   if (!audiolang_auto())
     return;
   const char *def = store_get("defaultAudioTrack", "eng");

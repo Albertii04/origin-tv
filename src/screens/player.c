@@ -356,6 +356,7 @@ static struct {
   int altTried, p2pRetried;
 #if SB_REMOTE_PAD
   double sourceAt;
+  int languageMismatch;
 #endif
   /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
      nl the wait for a first picture; nlGaveUp the wait ended the stream */
@@ -845,12 +846,16 @@ static void fail(const char *t) {
   video_unload();
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
-  if (P.canNext)
+  if (P.canNext
+#if SB_REMOTE_PAD
+      && !P.languageMismatch
+#endif
+  )
     best_skip(P.st.url); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
 #if SB_REMOTE_PAD
   if (automatic_movie() && !P.pictured) {
-    autoGo = autoGo && mp_retry_allowed(autoTries, checkUntil - now_());
+    autoGo = P.canNext && mp_retry_allowed(checkUntil - now_());
     P.canNext = 0;
     if (!autoGo && !strncmp(P.st.url, "p2p://", 6)) {
       p2p_player_closed();
@@ -1177,9 +1182,11 @@ static void pl_load_resume(const char *u) {
   int fromLib = 0;
   double sec = P.didResume ? 0 : resume_sec(&fromLib);
 #if SB_REMOTE_PAD
+  char preferred[4], fallback[4];
+  audiolang_for(P.type, P.id, preferred, fallback);
   mp_probe_begin(automatic_movie() && P.isP2p && !P.pictured);
   if (!P.isTrailer && !strcmp(store_get("mpApplePlayer", "true"), "true") &&
-      mp_av_load(u, P.name, sec > 0 ? sec : 0)) {
+      mp_av_load(u, P.name, sec > 0 ? sec : 0, preferred)) {
     if (sec > 0) {
       P.didResume = 1;
       P.loadAt = sec;
@@ -2559,8 +2566,12 @@ static void aud_label(const VidTrack *t, char *out, size_t cap) {
   aud_format(t->codec, t->channels, out, cap);
 }
 static void auto_audio(void) {
+  int usePreferred = audiolang_auto();
+#if SB_REMOTE_PAD
+  usePreferred |= *audiolang_override(P.type, P.id) != 0;
+#endif
   if (P.autoAudDone || P.dts.conv || P.dts.nativeOrd || P.dts.pickAlt || /* (after a fallback dts_tick chooses) */
-      strcmp(store_get("enableDefaultAudioTrack", "true"), "true"))
+      !usePreferred)
     return;
   if (!SB_WINDOWED && (video_audio_unsupported() || (mkv && (mkv_listed(mkv) || mkv_state(mkv) != MKV_FALLBACK))))
     return; /* dts_tick uses the file's tracks, including any the TV omits */
@@ -7142,6 +7153,11 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
 #if SB_REMOTE_PAD
+  if (fromStart && app_play_auto_pick && best_on() && strcmp(type, "other") && strcmp(type, "tv")) {
+    open_title(type, id);
+    choose_prepared(vid, 1);
+    return;
+  }
   checkUntil = now_() + MP_CHECK_SECONDS;
 #endif
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
@@ -8028,6 +8044,7 @@ void player_tick(float dt) {
           mismatch = 0;
     }
     if (mismatch) {
+      P.languageMismatch = 1;
       best_wrong_audio(&P.st, P.vid, P.langPri);
       fail("No hay una pista de audio en el idioma seleccionado");
       return;

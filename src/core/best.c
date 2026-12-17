@@ -1248,6 +1248,10 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
 unsigned long long best_release_key(const Stream *s, const char *vid, const char *language) {
   const char *file = *s->filename ? s->filename : s->title;
   size_t len = strcspn(file, "\r\n");
+  if (len < 24 && !strncmp(s->url, "p2p://", 6)) {
+    file = s->url;
+    len = mp_identity_length(file);
+  }
   if (len < 24 || !*language || !*vid)
     return 0;
   char key[768];
@@ -2199,7 +2203,13 @@ static struct {
   BestDoneCb cb;
   void *ud;
 } F;
+#if SB_REMOTE_PAD
+static void checks_end(int keep);
+#endif
 static void flow_end(void) {
+#if SB_REMOTE_PAD
+  checks_end(-1);
+#endif
   F.on = 0;
   free(F.all);
   free(F.place);
@@ -2264,6 +2274,9 @@ static int order_allows_early(const BestOrder *o) {
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
+#if SB_REMOTE_PAD
+#include "platform/tvos/ProbeQueue.inc"
+#endif
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
@@ -2382,6 +2395,10 @@ static void decide(int force) {
       return;
     }
   }
+#if SB_REMOTE_PAD
+  if (is_p2p(b) && checks_start())
+    return;
+#endif
   F.fin = 1;
   char info[2048];
   best_stream_info(b, info, sizeof info);
@@ -2534,6 +2551,12 @@ void best_tick(void) {
     if (sok && F.on && F.tGrace)
       decide(0); /* the line was measured after the grace ended: an ideal pick already in goes now */
   }
+#if SB_REMOTE_PAD
+  if (checks.items) {
+    checks_tick(app_now());
+    return;
+  }
+#endif
   if (F.on) {
     double el = app_now() - F.t0;
     if (!F.said3 && el >= 3) {

@@ -457,9 +457,7 @@ static void apple_stop(void) {
   appleActive = 0;
   appleEvent = 0;
 }
-int mp_av_load(const char *u, const char *title, double at) {
-  const char *language = !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
-                             ? store_get("defaultAudioTrack", "spa") : "";
+int mp_av_load(const char *u, const char *title, double at, const char *language) {
   if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0, language))
     return 0;
   // Release any preview decoder without touching the new AVPlayer.

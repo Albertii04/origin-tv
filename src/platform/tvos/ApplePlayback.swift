@@ -142,7 +142,7 @@ func avOpen(_ parent: UnsafeRawPointer?, _ link: UnsafePointer<CChar>, _ name: U
     let session = AppleSession(url: url, title: String(cString: name), at: start, paused: paused != 0)
     let language = String(cString: audio)
     if !language.isEmpty {
-        let tags = language == "spa" ? ["es-ES", "es", "spa"] : [language]
+        let tags = language == "spa" ? ["es-ES", "es", "spa"] : language == "eng" ? ["en", "eng"] : [language]
         session.player.setMediaSelectionCriteria(AVPlayerMediaSelectionCriteria(
             preferredLanguages: tags, preferredMediaCharacteristics: nil), forMediaCharacteristic: .audible)
     }

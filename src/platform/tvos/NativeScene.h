@@ -70,7 +70,8 @@ void tv_preferences_input(int token);
 void mp_probe_begin(int enabled);
 int mp_probe_ready(void);
 void mp_probe_finish(void);
-int mp_av_load(const char *url, const char *title, double at);
+void mp_title_audio(const char *type, const char *id);
+int mp_av_load(const char *url, const char *title, double at, const char *language);
 int mp_av_event(void);
 
 int mp_timeline(float center, double duration, double position, double buffered, int focus, const char *elapsed,

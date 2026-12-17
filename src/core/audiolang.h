@@ -6,6 +6,10 @@
 #define SB_AUDIOLANG_H
 #include "core/best.h"
 
+#if SB_REMOTE_PAD
+const char *audiolang_override(const char *type, const char *id);
+void audiolang_set_override(const char *type, const char *id, const char *code);
+#endif
 int audiolang_auto(void); /* "Auto audio track" is on */
 int audiolang_force(void); /* "Force original language" is on */
 /* pri: the language to hear first, fb: the next one ("" when none). pri "" when Auto audio track is off */

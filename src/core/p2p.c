@@ -89,8 +89,8 @@ static Prof relocTo;
 static double relocAt, relocLook;
 static unsigned relocSerial;
 
-/* the one P2P stream being resolved / played */
-static struct {
+/* The active player and the bounded tvOS checks share the same magnet parser. */
+typedef struct {
   int on;
   char ih[41], magnet[4096];
   int want;
@@ -101,7 +101,8 @@ static struct {
   void *ud;
   char status[256];
   int stage;
-} R;
+} Resolve;
+static Resolve R;
 /* the active one, for stats, pacing and the reason line */
 static struct {
   char ih[41];
@@ -692,39 +693,33 @@ static void fail(const char *msg) {
 static int hexval(int c) {
   return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
 }
-void p2p_resolve(const char *url, P2pCb cb, void *ud) {
-  memset(&R, 0, sizeof R);
-  R.cb = cb;
-  R.ud = ud;
-  R.t0 = now_s();
-  memset(&A, 0, sizeof A);
-  A.startT0 = R.t0;
+static int parse_magnet(Resolve *request, const char *url) {
+  if (strncmp(url, "p2p://", 6))
+    return 0;
   /* p2p://<ih>/<idx>?tr=<encoded>&tr=... */
   const char *p = url + 6;
   int n = 0;
   while (n < 40 && isxdigit((unsigned char)p[n])) {
-    R.ih[n] = (char)tolower((unsigned char)p[n]);
+    request->ih[n] = (char)tolower((unsigned char)p[n]);
     n++;
   }
-  R.ih[n] = 0;
+  request->ih[n] = 0;
   if (n != 40) {
-    R.on = 1;
-    fail(T("Couldn’t start the P2P engine"));
-    return;
+    return 0;
   }
   p += 40;
-  R.want = -1;
+  request->want = -1;
   if (*p == '/') {
     p++;
     if (isdigit((unsigned char)*p)) {
       long long w = strtoll(p, NULL, 10);
-      R.want = w > INT_MAX ? INT_MAX : (int)w; /* (a number past an int's range: no file, never another one) */
+      request->want = w > INT_MAX ? INT_MAX : (int)w; /* (a number past an int's range: no file, never another one) */
     }
   }
-  int m = snprintf(R.magnet, sizeof R.magnet, "magnet:?xt=urn:btih:%s", R.ih);
+  int m = snprintf(request->magnet, sizeof request->magnet, "magnet:?xt=urn:btih:%s", request->ih);
   const char *q = strchr(url, '?');
   while (q && (q = strstr(q, "tr=")) &&
-         m < (int)sizeof R.magnet - 600) { /* the addon's own trackers first (already encoded) */
+         m < (int)sizeof request->magnet - 600) { /* the addon's own trackers first (already encoded) */
     q += 3;
     const char *e = strchr(q, '&');
     int l = e ? (int)(e - q) : (int)strlen(q);
@@ -740,19 +735,32 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
     dec[k] = 0;
     if (!strncmp(dec, "udp://", 6) || !strncmp(dec, "http://", 7) || !strncmp(dec, "https://", 8) ||
         !strncmp(dec, "ws", 2))
-      m += snprintf(R.magnet + m, sizeof R.magnet - m, "&tr=%.*s", l, q);
+      m += snprintf(request->magnet + m, sizeof request->magnet - m, "&tr=%.*s", l, q);
     q = e;
   }
-  for (unsigned i = 0; i < sizeof PUBLIC_TRACKERS / sizeof *PUBLIC_TRACKERS && m < (int)sizeof R.magnet - 200;
+  for (unsigned i = 0; i < sizeof PUBLIC_TRACKERS / sizeof *PUBLIC_TRACKERS && m < (int)sizeof request->magnet - 200;
        i++) { /* then the public ones, encoded */
-    m += snprintf(R.magnet + m, sizeof R.magnet - m, "&tr=");
-    for (const char *s = PUBLIC_TRACKERS[i]; *s && m < (int)sizeof R.magnet - 4; s++) {
+    m += snprintf(request->magnet + m, sizeof request->magnet - m, "&tr=");
+    for (const char *s = PUBLIC_TRACKERS[i]; *s && m < (int)sizeof request->magnet - 4; s++) {
       if (isalnum((unsigned char)*s) || *s == '.' || *s == '-' || *s == '_')
-        R.magnet[m++] = *s;
+        request->magnet[m++] = *s;
       else
-        m += snprintf(R.magnet + m, sizeof R.magnet - m, "%%%02X", (unsigned char)*s);
+        m += snprintf(request->magnet + m, sizeof request->magnet - m, "%%%02X", (unsigned char)*s);
     }
-    R.magnet[m] = 0;
+    request->magnet[m] = 0;
+  }
+  return 1;
+}
+void p2p_resolve(const char *url, P2pCb cb, void *ud) {
+  memset(&R, 0, sizeof R);
+  R.cb = cb;
+  R.ud = ud;
+  R.t0 = now_s();
+  memset(&A, 0, sizeof A);
+  A.startT0 = R.t0;
+  if (!parse_magnet(&R, url)) {
+    fail(T("Couldn’t start the P2P engine"));
+    return;
   }
   R.on = 1;
   R.stage = 0;
@@ -813,6 +821,65 @@ static int pick_file(const sbe_file *f, int n, int want) {
     }
   return best;
 }
+#if SB_REMOTE_PAD
+#include "platform/tvos/Probe.h"
+static Resolve probes[MP_PROBES];
+
+int mp_probe_open(int slot, const char *url) {
+  Resolve *r = &probes[slot];
+  memset(r, 0, sizeof *r);
+  if (!parse_magnet(r, url) || ensure_engine())
+    return 0;
+  idleSince = 0;
+  r->on = 1;
+  return 1;
+}
+void mp_probe_close(int slot, int keep) {
+  Resolve *r = &probes[slot];
+  mp_sample_cancel(slot);
+  if (r->on && r->stage && !keep && E && ENG() == ENG_ON)
+    E->remove(r->ih);
+  r->on = 0;
+  idleSince = now_s();
+}
+int mp_probe_poll(int slot, const char *primary, const char *fallback) {
+  Resolve *r = &probes[slot];
+  if (!r->on || ENG() == ENG_FAILED)
+    return MP_UNAVAILABLE;
+  if (ENG() == ENG_OFF && ensure_engine())
+    return MP_UNAVAILABLE;
+  if (ENG() != ENG_ON || relocating)
+    return MP_WAIT;
+  if (!r->stage) {
+    if (E->open(r->magnet, r->ih))
+      return MP_UNAVAILABLE;
+    r->stage = 1;
+  }
+  if (r->stage == 1) {
+    static sbe_file files[512];
+    int n = E->files(r->ih, files, 512);
+    if (n == -1)
+      return MP_WAIT;
+    if (n <= 0)
+      return MP_UNAVAILABLE;
+    int idx = pick_file(files, n > 512 ? 512 : n, r->want);
+    if (idx < 0 || !is_video(files[idx].path))
+      return MP_UNAVAILABLE;
+    r->idx = (unsigned)idx;
+    r->stage = 2;
+  }
+  if (r->stage == 2) {
+    char local[600];
+    int ready = E->stream(r->ih, r->idx, local, sizeof local);
+    if (ready <= 0)
+      return ready < 0 ? MP_UNAVAILABLE : MP_WAIT;
+    mp_sample_start(slot, local, primary, fallback);
+    r->stage = 3;
+  }
+  return mp_sample_result(slot);
+}
+#endif
+
 static void fmt_rate(double b, char *o, size_t n) {
   char v[16];
   if (b >= 1e6) {

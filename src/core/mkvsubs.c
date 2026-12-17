@@ -215,7 +215,7 @@ typedef struct {
 typedef struct {
   int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS */
   char codec[32], lang[16], bcp[24], name[128];
-  int def, forced, sdh, encrypted, channels;
+  int def, forced, sdh, encrypted, channels, explicitLang;
   int dvProfile, dvEl; /* Dolby Vision (its BlockAdditionMapping): the profile (0 none), an enhancement layer */
   unsigned char *priv;
   long privLen;
@@ -534,9 +534,11 @@ static int each_track(void *c_, unsigned id, long d, long long sz, long at) {
     }
     break;
   case ID_LANG:
+    t->explicitLang = 1;
     read_str(c->b, d, sz, t->lang, sizeof t->lang);
     break;
   case ID_LANGBCP:
+    t->explicitLang = 1;
     read_str(c->b, d, sz, t->bcp, sizeof t->bcp);
     break;
   case ID_NAME:
@@ -873,6 +875,52 @@ static int parse_head(Info *i, cu8 *b, long n) {
   i->duration = i->duration * i->tscale / 1e9;
   return 1;
 }
+
+#if SB_REMOTE_PAD
+#include "core/subs.h"
+#include "platform/tvos/Probe.h"
+#include "platform/tvos/AutoPlay.h"
+// A partial header, undetermined language or non-Matroska file must not masquerade
+// as an English-only release. The decoder still checks those files on first load.
+int mp_sample_tracks(const unsigned char *data, long count, const char *primary, const char *fallback) {
+  if (!*primary)
+    return MP_BYTES;
+  Info *info = calloc(1, sizeof *info);
+  if (!info)
+    return MP_BYTES;
+  info->size = -1;
+  int answer = MP_BYTES, known = 0, missing = 0;
+  if (parse_head(info, data, count) && info->haveTracks) {
+    for (int i = 0; i < info->ntr; ++i) {
+      Track *track = &info->tr[i];
+      if (track->type != 2)
+        continue;
+      if (!track->explicitLang || !*track->lang || !subs_lang_name(track->lang)) {
+        missing = 1;
+        continue;
+      }
+      ++known;
+      if (subs_lang_match(track->lang, primary)) {
+        if (!strcmp(primary, "spa") && mp_voice(track->lang, track->name) == 2)
+          answer = MP_CASTILIAN;
+        else if (answer < MP_MATCH)
+          answer = MP_MATCH;
+      } else if (*fallback && subs_lang_match(track->lang, fallback))
+        missing = 1;
+    }
+    if (known && !missing && answer == MP_BYTES && info->ntr < 128)
+      answer = MP_BAD_AUDIO;
+  }
+  for (int i = 0; i < info->ntr; ++i) {
+    free(info->tr[i].priv);
+    free(info->tr[i].compSet);
+  }
+  free(info->pts);
+  free(info->cls);
+  free(info);
+  return answer;
+}
+#endif
 
 /* ---- Cues ---- */
 typedef struct {
