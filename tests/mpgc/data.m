@@ -78,6 +78,20 @@ int main(int argc, char **argv) {
     NSArray *ids = MPGCAceIDs(@[playlist,playlist],keys);
     assert(ids.count == 2 && [ids.firstObject hasPrefix:@"222"] && [ids.lastObject hasPrefix:@"444"]);
 
+    NSString *draw = @"<tr class=\"cabeceraTabla\"><td>17/12/2026</td></tr>"
+      @"<tr><td class=\"hora \"> 19:00 </td><td class=\"local\"><span title=\"Cádiz\"></span></td>"
+      @"<td class=\"visitante\"><span title=\"Sporting\"></span></td><li title=\"M+ LALIGA 3 (M167)\"></li></tr>"
+      @"<tr><td class=\"hora \"> 19:00 </td><td class=\"local\"><span title=\"Andorra\"></span></td>"
+      @"<td class=\"visitante\"><span title=\"Tenerife\"></span></td><li title=\"M+ LALIGA 4 (M168)\"></li></tr>"
+      @"<tr><td class=\"hora \"> 13:00 </td><td>Sorteo de octavos</td></tr>";
+    NSArray *copa = MPGCCopa([draw dataUsingEncoding:4]);
+    assert(copa.count == 2 && [copa[0][@"start"] isEqual:copa[1][@"start"]]);
+    assert([MPGCMatchChannels(copa[0], draw).firstObject isEqual:@"movistar-laliga3"]);
+    assert([MPGCMatchChannels(copa[1], draw).firstObject isEqual:@"movistar-laliga4"]);
+    NSString *freeTV = [draw stringByReplacingOccurrencesOfString:@"M+ LALIGA 3 (M167)" withString:@"La 1"];
+    assert([MPGCCopa([freeTV dataUsingEncoding:4])[0][@"broadcastID"] isEqual:@"La1.TV"]);
+    assert(!MPGCCopa(nil).count);
+
     // A provider can return duplicates and partial records. Keep the whole feed accessible even with sparse metadata.
     NSArray *sample = @[
       @{@"id" : @"A",

@@ -396,7 +396,8 @@ static void startFixture(NSDictionary *game) {
   NSUInteger rev = aceRevision;
   showAceProgress(@"Consultando los canales de España…\nLa reproducción P2P comparte tu IP con otros pares.");
   BOOL cup = [game[@"fixture"] isEqual:@"Champions"];
-  NSString *url = [@"https://www.futbolenlatv.es/competicion/" stringByAppendingString:cup ? @"liga-campeones" : @"la-liga"];
+  BOOL copa = [game[@"fixture"] isEqual:@"Copa del Rey"];
+  NSString *url = [@"https://www.futbolenlatv.es/competicion/" stringByAppendingString:copa ? @"copa-del-rey" : cup ? @"liga-campeones" : @"la-liga"];
   NSArray *feeds = [NSArray arrayWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"]];
   NSMutableArray *urls = [NSMutableArray arrayWithObject:url];
   for (NSString *feed in feeds)
@@ -593,7 +594,7 @@ static void tickAce(void) {
   NSMutableDictionary *_cache;
   MPGCGuide *_guide;
   NSDate *_guideTime, *_fixturesTime;
-  NSArray *_liga, *_uefa, *_sportHD;
+  NSArray *_liga, *_uefa, *_sportHD, *_copa;
   BOOL _loadingFixtures;
   BOOL _live, _busy, _dirty;
   NSString *_kind, *_query, *_genre, *_order;
@@ -701,20 +702,23 @@ static void fillItem(NSDictionary *it, Item *out) {
   NSString *url = [NSString stringWithFormat:@"https://match.uefa.com/v5/matches?competitionId=1&fromDate=%@&toDate=%@&limit=100&offset=0",
       [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-10800]],
       [utc stringFromDate:[NSDate dateWithTimeIntervalSinceNow:45 * 86400]]];
-  __block int remaining = 2;
+  __block int remaining = 3;
   void (^finish)(void) = ^{
     self->_fixturesTime = [NSDate date];
     self->_loadingFixtures = NO;
     if ([self->_kind isEqual:@"Partidos"])
       [self rebuild];
   };
-  NSArray *urls = @[@"https://www.laliga.com/iframes/external-consumer-broadcast", url];
-  for (int i = 0; i < 2; i++) {
+  NSArray *urls = @[@"https://www.laliga.com/iframes/external-consumer-broadcast", url,
+                    @"https://www.futbolenlatv.es/competicion/copa-del-rey"];
+  for (int i = 0; i < 3; i++) {
     download([NSURL URLWithString:urls[i]], 6, ^(NSData *data) {
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSArray *items = MPGCFixtures(data, i);
+        NSArray *items = i == 2 ? MPGCCopa(data) : MPGCFixtures(data, i);
         dispatch_async(dispatch_get_main_queue(), ^{
-          if (i) self->_uefa = items;
+          if (i == 2) {
+            if (data.length || !self->_copa) self->_copa = items;
+          } else if (i) self->_uefa = items;
           else self->_liga = items;
           if (--remaining)
             return;
@@ -812,13 +816,15 @@ static void fillItem(NSDictionary *it, Item *out) {
     NSDate *now = [NSDate date];
     _builtAt = now;
     if ([_kind isEqual:@"Partidos"]) {
-      NSArray *schedule = MPGCUpcoming(_liga, _uefa, _sportHD, now);
+      NSArray *domestic = [(_liga ?: @[]) arrayByAddingObjectsFromArray:_copa ?: @[]];
+      NSArray *schedule = MPGCUpcoming(domestic, _uefa, _sportHD, now);
       _featured = schedule.count ? @[schedule.firstObject] : @[@{
         @"name": _loadingFixtures ? @"Consultando horarios…" : @"Sin partidos confirmados",
-        @"description": @"LaLiga y Champions · Pulsa Actualizar para consultar la agenda."
+        @"description": @"LaLiga, Copa del Rey y Champions · Pulsa Actualizar para consultar la agenda."
       }];
       _featureIndex = 0;
-      for (NSString *competition in @[@"LaLiga", @"Champions"]) {
+      // Put the competition with the nearest fixture first.
+      for (NSString *competition in [NSOrderedSet orderedSetWithArray:[schedule valueForKey:@"fixture"]]) {
         NSMutableArray *games = [NSMutableArray array];
         for (NSDictionary *game in schedule)
           if ([game[@"fixture"] isEqual:competition])
@@ -1089,15 +1095,25 @@ static void fillItem(NSDictionary *it, Item *out) {
 }
 - (void)play:(NSDictionary *)entry {
   if (entry[@"fixture"]) {
-#if MPGC_OUTPACE
     NSTimeInterval until = [entry[@"start"] timeIntervalSinceNow];
-    if (until <= 300 && until >= -135 * 60 && [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"]) {
+    BOOL window = until <= 300 && until >= ([entry[@"fixture"] isEqual:@"Copa del Rey"] ? -180 : -135) * 60;
+    if (window && [entry[@"broadcastID"] length]) {
+      for (NSDictionary *ch in _guide.channels)
+        if ([ch[@"id"] isEqual:entry[@"broadcastID"]]) {
+          [self play:ch];
+          return;
+        }
+    }
+#if MPGC_OUTPACE
+    if (window && [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"]) {
       startFixture(entry);
       return;
     }
 #endif
     NSString *info = [NSString stringWithFormat:@"%@   ·   %@\n%@\n\n%@", entry[@"fixture"], airtime(entry),
-                      entry[@"station"], [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"] ?
+                      entry[@"station"], [entry[@"broadcastID"] length] ?
+                      @"Desde 5 minutos antes del inicio, pulsa el partido para ver el canal en abierto." :
+                      [NSBundle.mainBundle pathForResource:@"MatchSources" ofType:@"plist"] ?
                       @"Desde 5 minutos antes del inicio, pulsa el partido para buscar una señal P2P. Otros pares podrán ver tu IP." : entry[@"description"]];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
                                                            preferredStyle:UIAlertControllerStyleAlert];

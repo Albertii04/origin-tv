@@ -295,12 +295,73 @@ NSArray *MPGCFixtures(NSData *data, int provider) {
   return out;
 }
 
+// Copa del Rey uses the Spanish broadcaster guide for both the draw and channel
+// numbers. Require two actual clubs so the televised draw is not a match.
+NSArray *MPGCCopa(NSData *data) {
+  if (!data.length || data.length > 3000000)
+    return @[];
+  NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  NSDateFormatter *fmt = [NSDateFormatter new];
+  fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  fmt.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Madrid"];
+  fmt.dateFormat = @"dd/MM/yyyy HH:mm";
+  NSRegularExpression *(^regex)(NSString *) = ^NSRegularExpression *(NSString *pattern) {
+    return [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+  };
+  NSRegularExpression *date = regex(@"[0-9]{2}/[0-9]{2}/[0-9]{4}");
+  NSRegularExpression *hour = regex(@"class=\"hora[^\"]*\">\\s*([0-9]{2}:[0-9]{2})\\s*<");
+  NSRegularExpression *clubs = regex(@"<span title=\"([^\"]+)\"");
+  NSRegularExpression *stations = regex(@"<li [^>]*title=\"([^\"<>]+)\"");
+  NSString *day = nil;
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSString *block in [html componentsSeparatedByString:@"<tr"]) {
+    NSString *row = [block componentsSeparatedByString:@"</tr>"].firstObject;
+    NSRange range = NSMakeRange(0, row.length);
+    if ([row containsString:@"cabeceraTabla"]) {
+      NSTextCheckingResult *d = [date firstMatchInString:row options:0 range:range];
+      day = d ? [row substringWithRange:d.range] : nil;
+      continue;
+    }
+    if (!day || ![row containsString:@"class=\"local\""] || ![row containsString:@"class=\"visitante\""])
+      continue;
+    NSTextCheckingResult *h = [hour firstMatchInString:row options:0 range:range];
+    NSArray *names = [clubs matchesInString:row options:0 range:range];
+    if (!h || names.count < 2)
+      continue;
+    NSDate *kick = [fmt dateFromString:[day stringByAppendingFormat:@" %@", [row substringWithRange:[h rangeAtIndex:1]]]];
+    NSString *home = [row substringWithRange:[names[names.count-2] rangeAtIndex:1]];
+    NSString *away = [row substringWithRange:[names.lastObject rangeAtIndex:1]];
+    if (!kick || home.length > 100 || away.length > 100)
+      continue;
+    NSMutableOrderedSet *labels = [NSMutableOrderedSet orderedSet];
+    NSString *direct = nil;
+    for (NSTextCheckingResult *m in [stations matchesInString:row options:0 range:range]) {
+      NSString *label = [[row substringWithRange:[m rangeAtIndex:1]] componentsSeparatedByString:@" ("].firstObject;
+      if ([label isEqual:@"La 1"] || [label isEqual:@"La 1 TVE"]) direct = @"La1.TV";
+      if ([label isEqual:@"Teledeporte"]) direct = @"TDP.TV";
+      if (![label containsString:@"LaLiga TV"] && label.length <= 60)
+        [labels addObject:label];
+    }
+    NSString *title = [NSString stringWithFormat:@"%@ – %@", home, away];
+    NSString *round = names.count > 2 ? [row substringWithRange:[names[0] rangeAtIndex:1]] : @"";
+    [out addObject:@{@"id":[NSString stringWithFormat:@"copa-%@-%@",day,title], @"name":title,
+        @"start":kick, @"fixture":@"Copa del Rey", @"type":@"tv", @"sport":@YES,
+        @"station":labels.count ? [labels.array componentsJoinedByString:@" · "] : @"Canal por confirmar",
+        @"description":round, @"broadcastID":direct ?: @""}];
+    if (out.count >= 128)
+      break;
+  }
+  return out;
+}
+
+
 NSArray *MPGCUpcoming(NSArray *liga, NSArray *uefa, NSArray *fallback, NSDate *now) {
   NSMutableArray *rows = [NSMutableArray array];
   NSMutableSet *seen = [NSMutableSet set];
+  BOOL hasLiga = [[liga valueForKey:@"fixture"] containsObject:@"LaLiga"];
   for (NSArray *list in @[liga ?: @[], uefa ?: @[], fallback ?: @[]]) {
     for (NSDictionary *event in list) {
-      if (list == fallback && ([event[@"fixture"] isEqual:@"LaLiga"] ? liga.count : uefa.count))
+      if (list == fallback && ([event[@"fixture"] isEqual:@"LaLiga"] ? hasLiga : uefa.count))
         continue;
       NSTimeInterval dt = [event[@"start"] timeIntervalSinceDate:now];
       if (dt < -3 * 3600 || dt > 45 * 86400 || [seen containsObject:event[@"id"]])
