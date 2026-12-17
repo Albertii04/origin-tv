@@ -6,6 +6,10 @@ test -d "$app"
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = MPGC.TV
 test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = AppleTVOS
 test -s "$app/Assets.car"
+shelf="$app/PlugIns/MPGCShelf.appex"
+test -s "$shelf/MPGCShelf"
+test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$shelf/Info.plist")" = com.apple.tv-top-shelf
+codesign --verify --strict "$shelf"
 test -s "$app/Providers/atp.jpg"
 test -s "$app/Providers/hbm.jpg"
 for provider in nfx dnp hbm atp amp; do

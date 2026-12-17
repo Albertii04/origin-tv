@@ -5,6 +5,9 @@
    source, size (with the running time: its bitrate), seeds. Debrid files are taken at the best quality the
    TV and the line carry, P2P streams need live peers. The scoring is the web app's, number for number. */
 #include "core/best.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/AutoPlay.h"
+#endif
 #include "core/i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -852,6 +855,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->weak = weak;
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(t, l, NULL) : -1;
+#if SB_REMOTE_PAD
+  o->voice = o->tier == 0 && !strcmp(curLangs->pri, "spa") ? mp_voice("", t) : 1;
+#endif
   o->rank = qrank;
   o->place = 0;
   if (resOut)
@@ -1050,6 +1056,10 @@ static int cmp_criterion(int k, const BestRate *a, const BestRate *b, const Best
     if (a->tier < 0 || b->tier < 0)
       return 0; /* no language wanted (Auto audio track off): nothing to order by */
     d = b->tier - a->tier;
+#if SB_REMOTE_PAD
+    if (!d && a->tier == 0)
+      d = a->voice - b->voice;
+#endif
     break;
   case BEST_C_RES:
     d = (a->res ? a->res : 720) - (b->res ? b->res : 720);
@@ -2102,24 +2112,41 @@ static void speed_landed(int ok, double mbps) {
    exactly as above: the 12 s and 30 s limits do not move. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 static unsigned long long skipped[24];
+#if SB_REMOTE_PAD
+static double skipUntil[24];
+#endif
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
+#if SB_REMOTE_PAD
+  const char *end = u + mp_identity_length(u);
+  for (; u != end; u++) {
+#else
   for (; *u; u++) {
+#endif
     h ^= (unsigned char)*u;
     h *= 1099511628211ull;
   }
   return h;
 }
 void best_skip(const char *url) {
-  if (url && *url)
+  if (url && *url) {
+#if SB_REMOTE_PAD
+    skipUntil[nSkipped % 24] = app_now() + 300;
+#endif
     skipped[nSkipped++ % 24] = url_hash(url);
+  }
 }
 static int was_skipped(const Stream *s) {
   unsigned long long h = url_hash(s->url);
   for (int i = 0; i < nSkipped && i < 24; i++)
-    if (skipped[i] == h)
+    if (skipped[i] == h) {
+#if SB_REMOTE_PAD
+      if (app_now() >= skipUntil[i])
+        continue;
+#endif
       return 1;
+    }
   return 0;
 }
 static struct {
@@ -2179,6 +2206,13 @@ _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s))
     return 0;
+#if SB_REMOTE_PAD
+  if (F.langs.pri[0] && F.ord.n && F.ord.c[0] == BEST_C_LANG) {
+    const char *wanted[] = { F.langs.pri, F.langs.fb };
+    if (best_audio_hidden(s, wanted, F.langs.fb[0] ? 2 : 1))
+      return 0;
+  }
+#endif
   if (F.ord.stype == 1 && is_p2p(s))
     return 0; /* "Debrid only": a P2P stream is never played automatically (the list still has it) */
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();

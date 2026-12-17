@@ -976,6 +976,7 @@ void mpgc_profiles(void) {
 void mpgc_tick(void) {
   if (!app_splash_done || app_away())
     return;
+  mp_shelf_tick();
   if (onGuide()) {
     MPCatalog *guide = catalog(1);
     NSMutableDictionary *spare = guide->_previous;

@@ -1982,6 +1982,12 @@ void app_open_external(const char *url, const char *name) {
   qrcard_show(&o);
 }
 void app_open_item(const Item *it) {
+#if SB_REMOTE_PAD
+  if (it->cw && best_on() && strcmp(it->type, "tv") && (*it->videoId || !strcmp(it->type, "movie"))) {
+    player_choose_best(it->type, it->id, *it->videoId ? it->videoId : it->id);
+    return;
+  }
+#endif
   if (it->cw && !it->up) {
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
@@ -2796,6 +2802,20 @@ void app_cw_stale(void) {
 }
 void app_init(void) {
   nv_log_keys();
+#if SB_REMOTE_PAD
+  // Apply the personal playback preset once. Later settings changes always win.
+  if (!*store_get("mpAutoPreset49", "")) {
+    store_set("autoBest", "true");
+    store_set("autoBestMode", "best");
+    store_set("autoBestRank", "lang");
+    store_set("autoBestNoLang", "play");
+    store_set("enableDefaultAudioTrack", "true");
+    store_set("forceOrigAudio", "false");
+    if (!*store_get("defaultAudioTrack", ""))
+      store_set("defaultAudioTrack", "spa");
+    store_set("mpAutoPreset49", "1");
+  }
+#endif
   vig_tex(0);
   vig_tex(1); /* both shadings made at start: the first title page would make its own mid-zoom */
   topNav.want = -1;

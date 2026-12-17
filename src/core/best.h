@@ -57,6 +57,9 @@ typedef struct {
   const Stream *s;
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place;
+#if SB_REMOTE_PAD
+  int voice;
+#endif
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or

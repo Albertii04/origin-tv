@@ -8,6 +8,9 @@
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/AutoPlay.h"
+#endif
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
@@ -3368,6 +3371,12 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
       if (g.n >= na)
         break;
       if (stream_parse(&g.items[g.n], s, p->name)) {
+#if SB_REMOTE_PAD
+        if (!g.items[g.n].url[0] && strcmp(store_get("mpDirectOnly", "true"), "false")) {
+          memset(&g.items[g.n], 0, sizeof(Stream));
+          continue;
+        }
+#endif
         g.items[g.n].addonKey = p->addonKey;
         g.n++;
       }
@@ -3492,6 +3501,10 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
     cJSON_ArrayForEach(ad, a) {
       if (n >= max)
         break;
+#if SB_REMOTE_PAD
+      if (strcmp(store_get("mpDirectOnly", "true"), "false") && mp_directory(addon_name(ad)))
+        continue;
+#endif
       if (!addon_serves(ad, "stream", type, vid))
         continue;
       if (out) {
@@ -3539,6 +3552,10 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
     cJSON_ArrayForEach(ad, a) {
       if (idx >= ADDONS_MAX)
         break;
+#if SB_REMOTE_PAD
+      if (strcmp(store_get("mpDirectOnly", "true"), "false") && mp_directory(addon_name(ad)))
+        continue;
+#endif
       if (!addon_serves(ad, "stream", type, vid))
         continue;
       if (only >= 0 && idx != only) {

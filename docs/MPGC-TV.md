@@ -31,7 +31,17 @@ El dock de la 4.8 recupera el comportamiento de la 4.6. Cada logo vuelve a ser u
 
 [NativeScene.m](../src/platform/tvos/NativeScene.m) utiliza UIKit para las superficies de foco, la pulsación larga, el efecto de las carátulas y la composición con el vídeo. [MPGCSearch.m](../src/platform/tvos/MPGCSearch.m) usa UISearchController para el teclado y el dictado. [SearchResults.swift](../src/platform/tvos/SearchResults.swift) muestra los resultados en una cuadrícula de SwiftUI que conserva la identidad de cada título al llegar nuevas respuestas. Los modelos compartidos de Origin aún gobiernan la navegación lógica, parte de la geometría, los atajos y las animaciones. La pantalla de arranque, algunas previsualizaciones, ilustraciones de ayuda, estados de edición y elementos auxiliares siguen pasando por el dibujo compartido. Hay rutas de compatibilidad para otros sistemas e idiomas de derecha a izquierda.
 
+## Pantalla de inicio de tvOS
+
+Coloca MPGC.TV en la primera fila del Apple TV y deja el foco sobre el icono. Sube con el mando para entrar en [Top Shelf](https://developer.apple.com/design/human-interface-guidelines/top-shelf). La extensión puede mostrar hasta doce carátulas horizontales con el progreso de **Seguir viendo**. Si la lista está vacía muestra **Destacados**. Seleccionar abre la ficha. Reproducir intenta iniciar directamente el título o episodio identificado.
+
+Puedes desactivarlo en **Ajustes → Reproducción → Seguir viendo en la pantalla de inicio**. Ten en cuenta que las carátulas pueden verse en la pantalla de inicio compartida. Los perfiles protegidos con PIN se ocultan. La extensión lee del llavero local los títulos, imágenes, avances e identificadores opacos. La app comprueba cada acción contra la lista del perfil activo antes de abrirla. Los enlaces de reproducción y las credenciales se quedan en la aplicación.
+
 ## Reproducción
+
+- La compilación 4.9 activa una vez la selección automática por idioma y calidad. Para cambiar el idioma usa **Ajustes → Preferencias → Idioma de audio**. **Reproducir** y **Reanudar** vuelven a comparar las fuentes. Mantén pulsado el botón de reproducción de la ficha para elegir a mano. **Solo fuentes reproducibles** omite WatchHub y TMDB Streaming en la consulta de enlaces y descarta accesos externos. Los complementos siguen instalados.
+- En español, la aplicación da prioridad al castellano explícito, luego al español sin variante y después al latino. Dentro de cada grupo compara la resolución y la calidad compatibles. Las etiquetas pueden estar incompletas. Si las pistas disponibles al comenzar un vídeo P2P identifican únicamente otros idiomas, la app intenta otra fuente.
+- El modo automático permite hasta cinco reintentos. Cambia de fuente si la resolución P2P tarda 14 segundos o si pasan 24 segundos sin imagen desde el inicio de la carga del vídeo. Después del primer fotograma estos límites dejan de aplicarse. Durante cinco minutos se ignoran los enlaces fallidos, incluidos los que solo cambian la lista de rastreadores del mismo archivo P2P. El recuento publicado por cada complemento puede diferir del número de pares que responden.
 
 - En **Ajustes → Reproducción → Reproductor de Apple** puedes elegir si usar AVKit en las películas y episodios con enlaces MP4, M4V, MOV y HLS compatibles. [ApplePlayback.swift](../src/platform/tvos/ApplePlayback.swift) mantiene el reloj de Origin sincronizado con AVPlayer. Las pistas integradas y la barra de tiempo las controla tvOS. El menú **MPGC.TV** abre el selector de fuentes, los subtítulos externos o el reproductor avanzado. El cambio conserva el enlace resuelto y solicita una búsqueda precisa a la posición actual.
 - Si AVKit falla, si pasan 15 segundos sin imagen o si el formato no se reconoce por la extensión, la app utiliza libmpv. El motor P2P sigue resolviendo los enlaces antes de elegir reproductor. La opción de la guía para los directos HLS es independiente.
@@ -60,6 +70,8 @@ KEYS=/dev/null bash packaging/tvos/pack.sh
 ```
 
 El segundo paso genera `build/libsbengine.dylib` para el dispositivo. Si falta, el paquete se genera sin P2P. Para instalar en un Apple TV propio hay que volver a firmar las bibliotecas y la app con un certificado de desarrollo y un perfil que incluya el dispositivo y coincida con el identificador. Guarda perfiles, claves, listas personales y paquetes firmados fuera del repositorio.
+
+Para la extensión Top Shelf con perfil de desarrollo comodín, coloca primero el perfil en `Origin.app/embedded.mobileprovision`. Antes de firmar la aplicación, ejecuta `python3 packaging/tvos/TopShelf/sign.py /ruta/a/Origin.app /ruta/a/permisos.plist "$IDENTITY"`. El script ajusta el grupo de llavero en la copia de los permisos y firma la extensión. Firma el contenedor con esos permisos actualizados. Verifica el resultado con `bash tests/mpgc/release.sh /ruta/a/Origin.app`.
 
 ## Integrar cambios de Origin
 

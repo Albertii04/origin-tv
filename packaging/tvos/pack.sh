@@ -35,7 +35,8 @@ L="$A/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
 rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt" "$L/mpv-ios-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
 
 PLATFORM=AppleTVOS; [ "$TVOS_SLICE" = simulator ] && PLATFORM=AppleTVSimulator
-sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/tvos/Info.plist" > "$A/Info.plist"
+SCHEME="mpgc-$APPID"
+sed -e "s/@SCHEME@/$SCHEME/g" -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/tvos/Info.plist" > "$A/Info.plist"
 printf 'APPL????' > "$A/PkgInfo"
 
 # the icon: Assets.car, and the Info.plist keys that name it
@@ -45,6 +46,20 @@ xcrun actool "$ROOT/packaging/tvos/Assets.xcassets" --platform "$(echo "$PLATFOR
   --errors --warnings --output-partial-info-plist "$IC/icon.plist" --compile "$A" >/dev/null
 [ -f "$A/Assets.car" ] || { echo "STOPPED: actool made no Assets.car"; exit 1; }
 /usr/libexec/PlistBuddy -c "Merge $IC/icon.plist" "$A/Info.plist"
+
+# The extension has no media engine or account credentials. Personal signing
+# adds its shared Keychain group and separate provisioning profile.
+EXT="$A/PlugIns/MPGCShelf.appex"
+mkdir -p "$EXT"
+BUILDNO=$(plutil -extract CFBundleVersion raw "$A/Info.plist")
+sed -e "s/@VERSION@/$V/g" -e "s/@BUILD@/$BUILDNO/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" \
+    -e "s/@SCHEME@/$SCHEME/g" "$ROOT/packaging/tvos/TopShelf/Info.plist" > "$EXT/Info.plist"
+SDK=appletvos; TARGET=arm64-apple-tvos17.0
+if [ "$TVOS_SLICE" = simulator ]; then SDK=appletvsimulator; TARGET=$TARGET-simulator; fi
+xcrun --sdk "$SDK" swiftc -parse-as-library -target "$TARGET" -sdk "$(xcrun --sdk "$SDK" --show-sdk-path)" -O \
+  -application-extension -D MP_EXTENSION -module-name MPGCShelf -emit-executable -Xlinker -e -Xlinker _NSExtensionMain \
+  "$ROOT/src/platform/tvos/ShelfStore.swift" "$ROOT/packaging/tvos/TopShelf/ContentProvider.swift" -o "$EXT/MPGCShelf"
+codesign --force --sign - --timestamp=none "$EXT"
 
 # signed ad hoc, the library first
 for f in "$A"/Frameworks/*.dylib; do codesign --force --sign - --timestamp=none "$f"; done

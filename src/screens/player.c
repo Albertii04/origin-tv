@@ -10,6 +10,9 @@
 #define SB_WEBOS 0 /* target.h: 1 on LG webOS */
 #endif
 #include "screens/player.h"
+#if SB_REMOTE_PAD
+#include "platform/tvos/AutoPlay.h"
+#endif
 #include "screens/board.h"
 #include "screens/streams.h"
 #include "core/app.h"
@@ -351,6 +354,9 @@ static struct {
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
+#if SB_REMOTE_PAD
+  double sourceAt;
+#endif
   /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
      nl the wait for a first picture; nlGaveUp the wait ended the stream */
   int viaApp, nlGaveUp;
@@ -2475,6 +2481,10 @@ static int audio_file_default(const AudioTracks *a) {
   for (int i = 0; i < a->nFile; i++) {
     const char *lang = a->file[i].lang;
     int rank = a->file[i].def;
+#if SB_REMOTE_PAD
+    if (nw && !strcmp(want[0], "spa") && lang_match(lang, "spa"))
+      rank = mp_voice(lang, a->file[i].name);
+#endif
     for (int k = 0; k < nw; k++)
       if (lang_match(lang, want[k])) {
         rank += 2 * (4 - k); /* (a language always above the file's own default flag) */
@@ -2536,6 +2546,22 @@ static void auto_audio(void) {
     return;
   VidTrack ts[AUDIO_MAX];
   int n = video_audio_tracks(ts, AUDIO_MAX);
+#if SB_REMOTE_PAD
+  if (!strcmp(want[0], "spa")) {
+    int selected = -1, score = -1;
+    for (int i = 0; i < n; ++i) {
+      int voice = mp_voice(ts[i].lang, ts[i].name);
+      if (lang_match(ts[i].lang, "spa") && voice > score) {
+        selected = i;
+        score = voice;
+      }
+    }
+    if (selected >= 0) {
+      set_audio(ts[selected].idx, -1);
+      return;
+    }
+  }
+#endif
   for (int k = 0; k < nw; k++)
     for (int i = 0; i < n; i++)
       if (lang_match(ts[i].lang, want[k])) {
@@ -6448,6 +6474,9 @@ static int r81_tick(VidState vs) {
   return 0;
 }
 static void start_video(void) {
+#if SB_REMOTE_PAD
+  P.sourceAt = now_();
+#endif
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -6811,6 +6840,9 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     trSubsN = 0;
   trNextN = 0;
   P.st = *s;
+#if SB_REMOTE_PAD
+  P.sourceAt = now_();
+#endif
   snprintf(P.url, sizeof P.url, "%s", s->url);
   snprintf(P.alt, sizeof P.alt, "%s", nextAlt);
   nextAlt[0] = 0;
@@ -7904,6 +7936,21 @@ void player_tick(float dt) {
   close_step();
   if (P.closing)
     return;
+#if SB_REMOTE_PAD
+  // Once the first frame arrives, normal buffering and seeks are not failures.
+  if (!P.failed && P.sourceAt && P.st.url[0] && strcmp(P.type, "other") && strcmp(P.type, "tv") &&
+      mp_start_expired(autoPick, P.resolving, P.started, P.pictured, now_() - P.sourceAt) &&
+      (P.resolving || !video_live())) {
+    if (P.resolving) {
+      p2pTok++;
+      if (!strncmp(P.st.url, "p2p://", 6))
+        p2p_cancel();
+      P.resolving = 0;
+    }
+    fail(!strncmp(P.st.url, "p2p://", 6) ? T("No peers found for this P2P stream") : "La fuente no responde");
+    return;
+  }
+#endif
   if (P.resolving) {
     const char *st = p2p_status();
     if (strcmp(st, status))
@@ -7912,6 +7959,27 @@ void player_tick(float dt) {
   } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
   if (P.started && !P.failed && !P.pictured && video_live()) {
+#if SB_REMOTE_PAD
+    // Reject a mislabeled file only when every audio track explicitly says otherwise.
+    if (autoPick && P.isP2p && !P.isTrailer && !strcmp(store_get("autoBestRank", "picture"), "lang")) {
+      VidTrack tracks[AUDIO_MAX];
+      const char *want[4];
+      int n = video_audio_tracks(tracks, AUDIO_MAX), nw = want_order(want);
+      int mismatch = n > 0 && n < AUDIO_MAX && nw > 0;
+      for (int i = 0; mismatch && i < n; ++i) {
+        const char *lang = tracks[i].lang;
+        if (!lang[0] || !strcmp(lang, "und") || !subs_lang_name(lang))
+          mismatch = 0;
+        for (int j = 0; j < nw; ++j)
+          if (lang_match(lang, want[j]))
+            mismatch = 0;
+      }
+      if (mismatch) {
+        fail("No hay una pista de audio en el idioma seleccionado");
+        return;
+      }
+    }
+#endif
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
     if (!P.isTrailer && strcmp(P.type, "other"))

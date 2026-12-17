@@ -437,7 +437,8 @@ static int buffer_mib(void) {
 #if TARGET_OS_TV
 // ApplePlayback.swift. Only full-screen requests opt in; previews must stay on the shared plane.
 extern void *mp_presenter(void);
-extern int mp_av_open(void *owner, const char *url, const char *title, double at, int paused);
+#include "core/store.h"
+extern int mp_av_open(void *owner, const char *url, const char *title, double at, int paused, const char *language);
 extern void mp_av_command(int command, double value);
 extern int mp_av_poll(double *values);
 static int appleActive, appleEvent;
@@ -449,7 +450,9 @@ static void apple_stop(void) {
   appleEvent = 0;
 }
 int mp_av_load(const char *u, const char *title, double at) {
-  if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0))
+  const char *language = !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
+                             ? store_get("defaultAudioTrack", "spa") : "";
+  if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0, language))
     return 0;
   // Release any preview decoder without touching the new AVPlayer.
   video_unload();

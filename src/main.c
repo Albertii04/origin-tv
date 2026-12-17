@@ -813,6 +813,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
+#if SB_REMOTE_PAD
+  SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+#endif
 #if !SB_GL_ES
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -1115,6 +1118,13 @@ int main(int argc, char **argv) {
     Uint32 tEv0 = SDL_GetTicks();
     unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
     while (SDL_PollEvent(&e)) {
+#if SB_REMOTE_PAD
+      if (e.type == SDL_DROPFILE) {
+        mp_shelf_link(e.drop.file);
+        SDL_free(e.drop.file);
+        continue;
+      }
+#endif
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
         gamepad_device_changed();

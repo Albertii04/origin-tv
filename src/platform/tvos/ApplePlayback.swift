@@ -102,7 +102,7 @@ import AVKit
 
 @_cdecl("mp_av_open") @MainActor
 func avOpen(_ parent: UnsafeRawPointer?, _ link: UnsafePointer<CChar>, _ name: UnsafePointer<CChar>,
-            _ start: Double, _ paused: Int32) -> Int32 {
+            _ start: Double, _ paused: Int32, _ audio: UnsafePointer<CChar>) -> Int32 {
     guard let parent, AppleSession.current == nil else { return 0 }
     let presenter = Unmanaged<UIViewController>.fromOpaque(parent).takeUnretainedValue()
     let path = String(cString: link)
@@ -111,6 +111,12 @@ func avOpen(_ parent: UnsafeRawPointer?, _ link: UnsafePointer<CChar>, _ name: U
           ["https", "http", "file"].contains(url.scheme?.lowercased() ?? ""),
           ["mp4", "mov", "m4v", "m3u8"].contains(url.pathExtension.lowercased()) else { return 0 }
     let session = AppleSession(url: url, title: String(cString: name), at: start, paused: paused != 0)
+    let language = String(cString: audio)
+    if !language.isEmpty {
+        let tags = language == "spa" ? ["es-ES", "es", "spa"] : [language]
+        session.player.setMediaSelectionCriteria(AVPlayerMediaSelectionCriteria(
+            preferredLanguages: tags, preferredMediaCharacteristics: nil), forMediaCharacteristic: .audible)
+    }
     AppleSession.current = session
     presenter.present(session.controller, animated: false)
     if !session.initialPause { session.player.play() }

@@ -1323,7 +1323,8 @@ void mp_scene_stop(void) {
   [timeline.view removeFromSuperview];
   [timeline removeFromParentViewController];
   timeline = nil;
-  previousMenu = destinations = identity = nil;
+  previousMenu = identity = nil;
+  destinations = nil;
   ambientPhotos[0] = ambientPhotos[1] = nil;
   routePending = NO;
   canvas.hidden = YES;

@@ -11,6 +11,8 @@ int mp_scene_visible(void);
 int mp_scene_owns_remote(void);
 void mp_keyboard(int active);
 void mpgc_tick(void);
+void mp_shelf_tick(void);
+void mp_shelf_link(const char *text);
 void mp_scene_modal(void);
 void mp_scene_stop(void);
 void mp_pixels(unsigned handle, const unsigned char *pixels, int width, int height, int channels);

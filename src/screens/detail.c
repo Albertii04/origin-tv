@@ -437,6 +437,14 @@ static void play_best(void) {
   const cJSON *st = js_obj(lb, "state");
   if (!play_target(vid, sizeof vid))
     return;
+#if SB_REMOTE_PAD
+  // Refresh the source, not the timestamp. A previously saved torrent can
+  // disappear or no longer match the language selected in Settings.
+  if (best_on()) {
+    play_best_vid(vid);
+    return;
+  }
+#endif
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {

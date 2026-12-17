@@ -23,7 +23,13 @@
 		<string>@PLATFORM@</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>4.8.0</string>
+	<string>4.9.0</string>
+    <key>MPGCShelfScheme</key><string>@SCHEME@</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+      <key>CFBundleURLName</key><string>@APPID@.topshelf</string>
+      <key>CFBundleURLSchemes</key><array><string>@SCHEME@</string></array>
+    </dict></array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
