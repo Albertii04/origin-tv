@@ -6,6 +6,7 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "remote.h"
+#include "screens/board.h"
 #include "screens/player.h"
 #include "screens/saver.h"
 #include "ui/gfx.h"
@@ -124,6 +125,8 @@ static UIImage *symbol(MPBitmap *b, CGRect uv) {
 @property (nonatomic, assign) int playerIndex;
 @property (nonatomic, assign) BOOL usedThisFrame;
 @property (nonatomic, weak) UIImageView *art;
+@property (nonatomic, copy) NSString *faceKey;
+@property (nonatomic, strong) UIProgressView *holdProgress;
 @end
 
 @interface MPStage : UIViewController
@@ -158,14 +161,18 @@ static int bindCount;
 typedef struct {
   int index;
   BOOL selected;
-  char label[256];
+  char label[256], symbol[48];
+  int styled, marked, disabled;
+  float hold, opacity;
 } Binding;
 static Binding bindings[512];
 typedef struct {
   CGRect rect;
   int kind, index;
   BOOL selected;
-  char label[256];
+  char label[256], symbol[48];
+  int styled, marked, disabled;
+  float hold, opacity;
 } Target;
 static Target targets[256];
 static int targetCount;
@@ -264,13 +271,9 @@ void mp_tile(UIImage *image, float x, float y, float w, float h) {
   view.layer.contentsRect = CGRectMake(0, 0, 1, 1);
   view.layer.cornerRadius = 0;
   view.clipsToBounds = NO;
-  if (w > 1600 && h > 400 && view.image && view.image != image && !UIAccessibilityIsReduceMotionEnabled()) {
-    CATransition *fade = [CATransition animation];
-    fade.type = kCATransitionFade;
-    fade.duration = .42;
-    [view.layer addAnimation:fade forKey:@"broadcast"];
-  }
-  view.image = image;
+  // The pool reuses views in paint order. Never crossfade unrelated tiles when their draw order changes.
+  if (view.image != image)
+    view.image = image;
 }
 // Dedicated class so a recycled sheet cannot inherit the dock's glass style.
 @interface MPDock : UIVisualEffectView
@@ -323,14 +326,19 @@ int mp_progress(float x, float y, float w, float h, float fraction, uint32_t col
   }
   return 1;
 }
-int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
-  if (!key || !drawing())
-    return 0;
+static NSString *symbolName(const char *key) {
+  if (!key)
+    return nil;
   static NSDictionary *names;
   if (!names)
     names = @{
+      @"similar" : @"rectangle.stack",
+      @"reviews" : @"star.bubble",
+      @"info" : @"info.circle",
+      @"eyeOff" : @"eye.slash.fill",
       @"p_play" : @"play.fill",
       @"p_pause" : @"pause.fill",
+      @"p_skip" : @"forward.fill",
       @"p_next" : @"forward.end.fill",
       @"restart" : @"arrow.counterclockwise",
       @"p_eps" : @"rectangle.stack.fill",
@@ -349,7 +357,12 @@ int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
       @"profile" : @"person.crop.circle.fill",
       @"list" : @"list.bullet"
     };
-  NSString *name = names[@(key)];
+  return names[@(key)];
+}
+int mp_symbol(const char *key, float x, float y, float size, uint32_t color) {
+  if (!key || !drawing())
+    return 0;
+  NSString *name = symbolName(key);
   if (!name)
     return 0;
   UIImage *glyph = [UIImage systemImageNamed:name];
@@ -452,10 +465,14 @@ int mp_text(const char *text, float x, float y, float width, float height, float
   label.textColor = rgb(color | 0xff000000);
   label.textAlignment = align == 1 ? NSTextAlignmentCenter : align == 2 ? NSTextAlignmentRight : NSTextAlignmentLeft;
   label.adjustsFontSizeToFitWidth = YES;
-  label.minimumScaleFactor = .9;
-  if (tracking)
+  label.minimumScaleFactor = .74;
+  if (tracking || (label.attributedText.length && [label.attributedText attribute:NSKernAttributeName
+                                                                          atIndex:0
+                                                                   effectiveRange:nil]))
     label.attributedText = [[NSAttributedString alloc] initWithString:title
                                                            attributes:@{
+                                                             NSFontAttributeName : label.font,
+                                                             NSForegroundColorAttributeName : label.textColor,
                                                              NSKernAttributeName : @(tracking)
                                                            }];
   else
@@ -473,6 +490,7 @@ void mp_binding(int selected, const char *label) {
   if (!recording || bindCount >= 512)
     return;
   Binding *b = &bindings[bindCount++];
+  *b = (Binding){0};
   b->index = hit_count() - 1;
   b->selected = selected;
   snprintf(b->label, sizeof b->label, "%s", label ?: "");
@@ -481,6 +499,7 @@ void mp_player_target(float x, float y, float w, float h, int kind, int index, i
   if (!drawing() || targetCount >= 256 || w <= 0 || h <= 0)
     return;
   Target *t = &targets[targetCount++];
+  *t = (Target){0};
   t->rect = CGRectIntersection(clip(), frame(x, y, w, h));
   t->kind = kind;
   t->index = index;
@@ -488,6 +507,39 @@ void mp_player_target(float x, float y, float w, float h, int kind, int index, i
   snprintf(t->label, sizeof t->label, "%s", label ?: "");
 }
 
+void mp_action(const char *symbol, int marked, float hold) {
+  if (!drawing() || !bindCount)
+    return;
+  Binding *b = &bindings[bindCount - 1];
+  if (b->index != hit_count() - 1)
+    return;
+  b->styled = 1;
+  b->marked = marked;
+  b->hold = hold;
+  b->opacity = gfx_opacity_now();
+  snprintf(b->symbol, sizeof b->symbol, "%s", symbol ?: "");
+}
+void mp_transport(float x, float y, float w, float h, int index, int selected, int enabled, const char *label,
+                  const char *symbol) {
+  int before = targetCount;
+  mp_player_target(x, y, w, h, 1, index, selected, label);
+  if (before == targetCount)
+    return;
+  Target *t = &targets[before];
+  t->styled = 1;
+  t->disabled = !enabled;
+  t->opacity = gfx_opacity_now();
+  snprintf(t->symbol, sizeof t->symbol, "%s", symbol ?: "");
+}
+void mp_prompt(float x, float y, float w, float h, int index, int selected, int enabled, const char *label,
+               const char *symbol, float progress) {
+  int before = targetCount;
+  mp_transport(x, y, w, h, index, selected, enabled, label, symbol);
+  if (before < targetCount) {
+    targets[before].kind = 21;
+    targets[before].hold = progress;
+  }
+}
 static int direction(UIFocusHeading heading) {
   if (heading & UIFocusHeadingUp)
     return K_UP;
@@ -519,7 +571,7 @@ static int command(UIPressType type) {
 }
 @implementation MPFocusButton
 - (BOOL)canBecomeFocused {
-  return !self.hidden && self.enabled;
+  return !self.hidden && self.enabled && self.userInteractionEnabled && self.alpha > .02;
 }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
   for (UIPress *p in presses) {
@@ -566,6 +618,58 @@ static int command(UIPressType type) {
   return YES;
 }
 @end
+
+static void styleAction(MPFocusButton *b, const char *symbol, BOOL marked, float hold, float opacity,
+                        BOOL interactive) {
+  if (!b)
+    return;
+  b.alpha = opacity;
+  b.userInteractionEnabled = interactive;
+  BOOL selected = b.selectedByModel;
+  NSString *title = b.accessibilityLabel ?: @"";
+  BOOL showText = !*symbol || b.playerKind == 21 || (selected && b.bounds.size.width > 110);
+  NSString *key = [NSString stringWithFormat:@"%s/%d/%d/%d/%@", symbol, marked, selected, showText, title];
+  if (![b.faceKey isEqual:key]) {
+    b.faceKey = key;
+    UIButtonConfiguration *style = [UIButtonConfiguration filledButtonConfiguration];
+    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    style.baseBackgroundColor = selected ? UIColor.whiteColor
+                                : marked ? [UIColor colorWithRed:.25 green:.42 blue:.71 alpha:.9]
+                                         : [UIColor colorWithWhite:.25 alpha:.84];
+    style.baseForegroundColor = selected ? UIColor.blackColor : UIColor.whiteColor;
+    style.contentInsets = NSDirectionalEdgeInsetsMake(0, 5, 0, 5);
+    if (*symbol) {
+      UIImageSymbolConfiguration *size =
+          [UIImageSymbolConfiguration configurationWithPointSize:b.bounds.size.height > 90 ? 36 : 26
+                                                          weight:UIImageSymbolWeightSemibold];
+      style.image = [UIImage systemImageNamed:symbolName(symbol) ?: @"ellipsis" withConfiguration:size];
+      if (!style.image)
+        style.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:size];
+    }
+    if (showText) {
+      style.imagePadding = 12;
+      style.attributedTitle = [[NSAttributedString alloc]
+          initWithString:title
+              attributes:@{NSFontAttributeName : [UIFont systemFontOfSize:25 weight:UIFontWeightSemibold]}];
+    }
+    b.configuration = style;
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = .75;
+    b.titleLabel.numberOfLines = 1;
+  }
+  if (hold > 0) {
+    if (!b.holdProgress) {
+      b.holdProgress = [UIProgressView new];
+      b.holdProgress.progressTintColor = UIColor.systemBlueColor;
+      [b addSubview:b.holdProgress];
+    }
+    b.holdProgress.frame = CGRectMake(26, b.bounds.size.height - 13, b.bounds.size.width - 52, 5);
+    b.holdProgress.progress = hold;
+  }
+  b.holdProgress.hidden = hold <= 0;
+}
+
+#include "NativeOptions.inc"
 
 @implementation MPStage
 - (void)viewDidLoad {
@@ -735,31 +839,52 @@ static int command(UIPressType type) {
   if (player_open()) {
     for (int i = 0; i < targetCount; i++) {
       Target *t = &targets[i];
-      [self button:t->rect hit:(Hit){0} kind:t->kind index:t->index active:t->selected label:@(t->label)];
+      MPFocusButton *btn = [self button:t->rect
+                                    hit:(Hit){0}
+                                   kind:t->kind
+                                  index:t->index
+                                 active:t->selected
+                                  label:@(t->label)];
+      if (t->styled)
+        styleAction(btn, t->symbol, NO, t->hold, t->opacity, !t->disabled);
     }
   } else if (!saver_covers()) {
-    for (int i = modalStart; i < hit_count(); i++) {
+    for (int i = optionFrame ? 0 : modalStart; i < hit_count(); i++) {
       const Hit *hit = mp_hit(i);
       if (!hit || hit->shield || (!hit->focus && !hit->act) || (hit->w > 1500 && hit->h > 450))
         continue;
       BOOL active = hit->nav && topNav.active && topNav.idx == hit->a;
       NSString *name = nil;
+      Binding *binding = NULL;
       for (int j = bindCount - 1; j >= 0; j--)
         if (bindings[j].index == i) {
+          binding = &bindings[j];
           active = bindings[j].selected;
           name = @(bindings[j].label);
           break;
         }
-      [self button:CGRectMake(hit->x, hit->y, hit->w, hit->h) hit:*hit kind:0 index:0 active:active label:name];
+      if (i < modalStart && !(binding && binding->styled))
+        continue;
+      MPFocusButton *btn = [self button:CGRectMake(hit->x, hit->y, hit->w, hit->h)
+                                    hit:*hit
+                                   kind:0
+                                  index:0
+                                 active:active
+                                  label:name];
+      if (binding && binding->styled)
+        styleAction(btn, binding->symbol, binding->marked, binding->hold, binding->opacity, i >= modalStart);
     }
   }
-  if (!_preferred)
+  MPFocusButton *choice = commitOptions(self);
+  if (choice)
+    _preferred = choice;
+  if (!_preferred || !_preferred.userInteractionEnabled)
     for (MPFocusButton *b in _controls)
-      if (b.usedThisFrame) {
+      if (b.usedThisFrame && b.userInteractionEnabled) {
         _preferred = b;
         break;
       }
-  if (!_preferred)
+  if (!_preferred || !_preferred.userInteractionEnabled)
     [self button:CGRectMake(740, 480, 440, 120)
              hit:(Hit){0}
             kind:-1
@@ -786,7 +911,9 @@ static int command(UIPressType type) {
     BOOL found = NO;
     // The expanded title is composed of artwork, a gradient, badges and a
     // video cutout. Never let tvOS scale its bitmap independently of the rest.
-    BOOL cinematic = b.bounds.size.height >= 350 && b.bounds.size.width > 300;
+    BOOL cinematic = (b.bounds.size.height >= 350 && b.bounds.size.width > 300) ||
+                     (SCR == SCR_HOME && b.bounds.size.height > 220 && b.bounds.size.width > 400) ||
+                     (SCR == SCR_DISC && board_is_live());
     if (!cinematic && !b.playerKind && !b.binding.nav && b.bounds.size.height > 96 &&
         !CGRectIntersectsRect(b.frame, hole) && !UIAccessibilityIsReduceMotionEnabled()) {
       for (int j = nodeCount - 1; j >= 0; j--) {
@@ -846,6 +973,8 @@ void mp_scene_stop(void) {
     stage.pressed = 0;
     app_key(k, 0, 0);
   }
+  optionFrame = nil;
+  commitOptions(stage);
   canvas.hidden = YES;
   canvas.rootViewController = nil;
   canvas = nil;
@@ -875,6 +1004,7 @@ void mp_scene_begin(void) {
   stage.view.backgroundColor = player_open() ? UIColor.clearColor : rgb(PAGE);
   groupingPoster = NO;
   recording = YES;
+  optionFrame = nil;
   nodeCount = modalStart = bindCount = targetCount = 0;
   hole = CGRectZero;
   [CATransaction begin];

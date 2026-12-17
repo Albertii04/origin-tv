@@ -29,3 +29,15 @@ void mp_dock(float x, float y, float w, float h);
 int mp_material(float x, float y, float w, float h, float radius);
 int mp_progress(float x, float y, float w, float h, float fraction, uint32_t color);
 int mp_symbol(const char *key, float x, float y, float size, uint32_t color);
+
+// Native media controls. No model pointers survive a frame.
+void mp_action(const char *symbol, int marked, float hold);
+void mp_transport(float x, float y, float w, float h, int index, int selected, int enabled, const char *label,
+                  const char *symbol);
+void mp_prompt(float x, float y, float w, float h, int index, int selected, int enabled, const char *label,
+               const char *symbol, float progress);
+enum { MP_SOURCES = 1, MP_PLAYBACK, MP_SOURCE_INFO };
+int mp_options(int mode, const char *title, const char *subtitle, int columns, int interactive, float opacity);
+void mp_option(int column, const char *label, const char *detail, int active, int marked, int enabled);
+void mp_option_art(int column, unsigned texture, uint32_t swatch);
+void mp_option_text(const char *text, float offset);

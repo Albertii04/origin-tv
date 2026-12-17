@@ -21,6 +21,11 @@ otool -L "$bin" | grep AVKit.framework
 nm -gU "$app/libsbengine.dylib" | grep _sbe_get
 strings "$bin" | grep -Fx MPFocusButton
 strings "$bin" | grep -Fx MPStage
+strings "$bin" | grep -Fx MPOptionController
+if strings "$bin" | grep -E 'MP_QA|QA42|https://test\.invalid/' >/dev/null; then
+  echo 'Unexpected device test harness in release' >&2
+  exit 1
+fi
 strings "$bin" | grep -Fx MPResults
 strings "$bin" | grep -Fx MPResultCell
 echo 'MPGC.TV release checks passed'

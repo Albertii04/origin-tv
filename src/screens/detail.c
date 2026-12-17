@@ -2024,6 +2024,7 @@ static void draw_btns(float lx, int rtl) {
   tween_tick(&D.pgDim, app_dt()); /* down in the reviews: the pill stays, dimmed */
   if (D.pgDim.v > 0.001f)
     gfx_opacity_push(1 - 0.6f * D.pgDim.v);
+#if !SB_REMOTE_PAD
   if (D.pill.a.v > 0.001f) {
     float px = rtl ? lx - D.pill.x.v - D.pill.w.v : lx + D.pill.x.v;
     gfx_offset_push(px - D.pill.x.v + nx, ny);
@@ -2037,6 +2038,7 @@ static void draw_btns(float lx, int rtl) {
       gfx_clip_pop();
     }
   } /* (the hold filling it from the start: the pill's own shape, uncovered as it goes) */
+#endif
   if (D.pgDim.v > 0.001f)
     gfx_opacity_pop();
   dc_check();
@@ -2051,8 +2053,19 @@ static void draw_btns(float lx, int rtl) {
     } /* (an episode's reviews: its own Watched) */
     if (D.col < 2) {
       float hw = b->f ? BD + lw + 26 : BD;
+#if SB_REMOTE_PAD
+      if (D.zone == 0 && b->kind == B_PLAY && D.lblA.v > .5f)
+        lbl = T(HOLD_STREAMS);
+#endif
       hit_control(D.zone == 0 && D.btnIdx == i, lbl, rtl ? x + BD - hw : x, 0, hw, BD, btn_focus, NULL, i, 0);
     }
+#if SB_REMOTE_PAD
+    if (D.col < 2) {
+      mp_action(icon, (b->kind == B_EYE && DC.wNow) || (b->kind == B_LIB && lib_has(ID())),
+                D.zone == 0 && D.btnIdx == i ? D.hk.v : 0);
+      continue;
+    }
+#endif
     int eyeOn = DC.wNow;
     {
       Item ep;
@@ -2543,7 +2556,11 @@ static void draw(void) {
       float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
       if (ea < 0.01f)
         continue;
-      hit_control(D.zone == 1 && cur, NULL, x, sy, ws[i], h, season_focus, season_act, i, 0);
+      hit_control(D.zone == 1 && cur, DC.sLbl[i], x, sy, ws[i], h, season_focus, season_act, i, 0);
+#if SB_REMOTE_PAD
+      mp_action(NULL, cur, 0);
+      continue;
+#endif
       if (ea < 1)
         gfx_opacity_push(ea);
       gfx_rrect(x, sy, ws[i], h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
@@ -2551,6 +2568,7 @@ static void draw(void) {
       if (ea < 1)
         gfx_opacity_pop();
     }
+#if !SB_REMOTE_PAD
     if (D.sPill.a.v > 0.001f) {
       float pw = D.sPill.w.v, px = rtl ? X1 - (D.sPill.x.v - D.seasonsX.v) - pw : X0 + D.sPill.x.v - D.seasonsX.v;
       gfx_opacity_push(D.sPill.a.v);
@@ -2575,6 +2593,7 @@ static void draw(void) {
       if (ea < 1)
         gfx_opacity_pop();
     }
+#endif
 #undef EDGE_A
     gfx_offset_pop();
     gfx_clip_pop();

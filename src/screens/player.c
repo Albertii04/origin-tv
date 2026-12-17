@@ -9261,6 +9261,19 @@ static void draw_osd(void) {
       int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
       fi = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs");
     }
+#if SB_REMOTE_PAD
+    for (int i = 0; i < P.nbtn; ++i) {
+      float size = P.btns[i].w;
+      int selected = i == fi;
+      const char *glyph = i ? P.btns[i].icon : paused() ? "p_play" : "p_pause";
+      const char *label = i ? P.btns[i].lb : paused() ? T("Play") : T("Pause");
+      if (selected && i && P.tipA.v > .5f && P.tip[0])
+        label = P.tip;
+      float width = selected && i && P.focW.v > size ? P.focW.v : size;
+      mp_transport(P.btns[i].x, P.btns[i].y, width, size, i, selected,
+                   P.mode == 1 || (P.mode == 2 && P.tray.onBtn), label, glyph);
+    }
+#else
     float fa = P.focA.v * fminf(1, kf(P.focFadeAt, .24f, C_EASE, 0));
     {
       static float sv, lx;
@@ -9322,6 +9335,7 @@ static void draw_osd(void) {
 #endif
         icon_draw(glyph, ix, iy, isz, ic);
     }
+#endif
     gfx_offset_pop();
     gfx_opacity_pop();
   }
@@ -9349,6 +9363,10 @@ static void draw_osd(void) {
       PG.prY[0] = cy;
       PG.prW[0] = cw;
       PG.prH[0] = ch;
+#if SB_REMOTE_PAD
+      if (PG.prompt && P.mode == 3)
+        mp_player_target(cx, cy, cw, ch, 22, 0, 1, T("Next episode"));
+#endif
       lglass_shell(cx, cy, cw, ch, 28, RGBA(14, 12, 22, 220), 1);
       float ax = cx + 16, ay = cy + 16;
       const char *th = P.next.thumb[0] ? P.next.thumb : P.bg;
@@ -9411,6 +9429,11 @@ static void draw_osd(void) {
         int f = focus && i == pr->idx;
         int cnt = (pr->k == 1 || pr->k == 2) && pr->autoN; /* skip intro / recap counting down: the accent fills it from
                                                               the left behind the words, then it skips */
+#if SB_REMOTE_PAD
+        float remaining = cnt ? pr->adur : pr->autoN && !strcmp(pr->b[i].id, "next") ? 10 : 0;
+        mp_prompt(x, y, w, h, i, f, PG.prompt && focus, pr->b[i].lb, ic ? ic : "",
+                  remaining > 0 ? fill_ease((now_() - pr->t0) / remaining) : 0);
+#else
         if (f && !cnt)
           lglass_accent(x, y, w, h, 37, 1);
         else
@@ -9436,6 +9459,7 @@ static void draw_osd(void) {
             gfx_opacity_pop();
           }
         }
+#endif
         if (i < 2) {
           PG.prX[i] = x;
           PG.prY[i] = y;
@@ -9444,6 +9468,7 @@ static void draw_osd(void) {
           if (PG.npr < i + 1)
             PG.npr = i + 1;
         }
+#if !SB_REMOTE_PAD
         float tx2 = x + 33;
         if (ic) {
           icon_draw(ic, tx2, y + 22, 30, f && !cnt ? ACC_FG : WHITE_A(255));
@@ -9451,6 +9476,7 @@ static void draw_osd(void) {
         }
         text_draw(pr->b[i].lb, tx2, y + (h - text_line_height(26)) / 2, 26, 700, f && !cnt ? ACC_FG : WHITE_A(255), 0,
                   0, ALIGN_LEFT);
+#endif
         x -= 16;
       }
     }
@@ -9779,6 +9805,75 @@ static float col_item_h(TItem *it) {
          : it->sub[0] ? 24 + 24 * 1.25f + 2 + text_line_height(21)
                       : 30 + 24 * 1.25f;
 }
+#if SB_REMOTE_PAD
+static void tv_tray_item(TItem *item, int lane, int active) {
+  char title[384], detail[640];
+  snprintf(title, sizeof title, "%s%s%s", item->lb, item->vl[0] ? "  ·  " : "", item->vl);
+  snprintf(detail, sizeof detail, "%s%s%s", item->sub, item->sub[0] && item->ov[0] ? "  ·  " : "", item->ov);
+  mp_option(lane, title[0] ? title : item->spin || item->k == 1 ? T("Loading…") : "",
+            detail, active, item->on, focusable(item));
+  if (lane == -2 && item->k == 2) {
+    GLuint art = 0;
+    if (abs((int)(item - P.tray.row) - P.tray.idx) <= 6) {
+      if (item->th[0])
+        art = img_get_shaped(item->th, 304, 171, 16, 1);
+      if (!art && P.bg[0] && (!item->th[0] || img_shaped_failed(item->th, 304, 171, 16, 1)))
+        art = img_get_shaped(P.bg, 304, 171, 16, 1);
+    }
+    mp_option_art(lane, art, 0);
+  } else if (item->sw)
+    mp_option_art(lane, 0, item->sw);
+}
+static int tv_tray(int kind) {
+  const char *title = P.tray.title[0] ? P.tray.title : kind == 3 ? T("Audio") : kind == 4 ? T("Subtitles")
+                      : src_tray() ? T("Sources") : T("Episodes");
+  int active = P.tray.kind > 0 && !P.tray.onBtn && P.mode == 2;
+  if (!mp_options(MP_PLAYBACK, title, "", P.tray.ncols, active, P.tray.openA.v))
+    return 0;
+  for (int i = 0; i < P.tray.ntabs; ++i)
+    mp_option(-1, P.tray.tabs[i], "", P.tray.zone == 1 && P.tray.tab == i, P.tray.tab == i, 1);
+  if (src_tray()) {
+    // Defer requests until the snapshot is complete. Cached answers may synchronously rebuild SR.
+    int ask[8], n = 0;
+    for (int i = 0; i < SR.n; ++i) {
+      SRow r = SR.r[i];
+      if (r.g < 0) {
+        mp_option(0, T("No streams found."), "", 0, 0, 0);
+        continue;
+      }
+      __typeof__(P.srcs.g[0]) *group = &P.srcs.g[r.g];
+      if (r.k == 5) {
+        char label[256];
+        snprintf(label, sizeof label, "%s   %s   ·   %d", group->open ? "⌄" : "›", group->addon.name, group->n);
+        mp_option(0, label, "", i == SR.idx, 0, 1);
+        if (!group->st && group->open && abs(i - SR.idx) <= 7 && n < 8)
+          ask[n++] = r.g;
+      } else if (group->open && r.k == 3 && r.i < group->n) {
+        Stream *stream = &group->items[r.i];
+        mp_option(0, stream->name[0] ? stream->name : stream->addon, stream->title, SR.idx == i,
+                  SR.playingGroup == r.g && SR.playingItem == r.i, 1);
+      } else if (group->open && r.k == 0)
+        mp_option(0, T("No streams found."), "", 0, 0, 0);
+      else if (group->open && r.k == 1 && (!i || SR.r[i - 1].k != 1))
+        mp_option(0, T("Loading…"), "", 0, 0, 0);
+    }
+    for (int j = 0; j < n; ++j)
+      src_ask(ask[j]);
+  } else if (P.tray.ncols) {
+    for (int c = 0; c < P.tray.ncols; ++c) {
+      TCol *col = &P.tray.cols[c];
+      if (col->title[0])
+        mp_option(c, col->title, col->vl, 0, 0, 0);
+      for (int i = 0; i < col->n; ++i)
+        tv_tray_item(&col->items[i], c, P.tray.zone == 2 && P.tray.c == c && P.tray.r[c] == i);
+    }
+  } else {
+    for (int i = 0; i < P.tray.n; ++i)
+      tv_tray_item(&P.tray.row[i], -2, P.tray.zone == 0 && i == P.tray.idx);
+  }
+  return 1;
+}
+#endif
 static void draw_tray(void) {
   int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
   PG.tray = 0;
@@ -9787,6 +9882,10 @@ static void draw_tray(void) {
   PG.src = 0;
   if (!ak || P.tray.openA.v <= 0.001f)
     return;
+#if SB_REMOTE_PAD
+  if (tv_tray(ak))
+    return;
+#endif
   float L24 = text_line_height(24), L30 = text_line_height(30),
         L18 = text_line_height(21); /* (the columns' headings) */
   /* the header: tabs (an episode's sources: its name above them), a title, or nothing */

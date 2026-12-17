@@ -1256,6 +1256,48 @@ static void draw(void) {
   if (a <= 0.001f)
     return;
   layout(); /* (the rows' words are made there; normally the tick already did) */
+#if SB_REMOTE_PAD
+  if (mp_options(S.info ? MP_SOURCE_INFO : MP_SOURCES, S.info ? info_title() : S.title,
+                 S.info ? S.title : S.ep, 1, S.open && !S.closing, a)) {
+    if (S.info && S.infoS) {
+      char info[8192], sub[320];
+      info_sub(S.infoS, sub, sizeof sub);
+      snprintf(info, sizeof info, "%s\n\n%s\n%s\n\n%s\n%s\n\n%s\n%s", sub,
+               T(INFO_LBL[0]), info_text(S.infoS, 0), T(INFO_LBL[1]), info_text(S.infoS, 1),
+               T(INFO_LBL[2]), info_text(S.infoS, 2));
+      mp_option_text(info, S.infoY.v);
+      return;
+    }
+    if (is_ep_list()) {
+      Item it = ep_item();
+      int watched = lib_is_marked_watched(&it);
+      mp_option(-1, T(watched ? "Watched" : "Mark as watched"), "", S.zone == 2, watched, 1);
+    }
+    if (S.nchips > 1)
+      for (int i = 0; i < S.nchips; ++i) {
+        char label[144], name[120], total[12];
+        chip_text(i, name, sizeof name, total, sizeof total);
+        snprintf(label, sizeof label, "%s  ·  %s", name, total);
+        mp_option(-1, label, "", S.zone == 1 && S.chipIdx == i, S.chips[i] == S.filter, 1);
+      }
+    if (!S.n) {
+      const char *empty = S.loading ? T("Loading…") : all_hidden() ? T("Show all sources")
+                           : emptyNote[0] ? emptyNote : can_retry() ? T("Retry") : T("No streams found.");
+      mp_option(0, empty, can_retry() ? T("No streams found.") : "", S.zone == 0, 0, 1);
+    }
+    for (int i = 0; i < S.n; ++i) {
+      char name[600], label[820];
+      row_name(i, name, sizeof name);
+      int g = S.itemGroup[i];
+      const char *provider = g >= 0 && g < S.ng ? S.groups[g].name : "";
+      const char *cache = S.items[i]->cache == STREAM_CACHE_READY ? "⚡ " :
+                          S.items[i]->cache == STREAM_CACHE_PENDING ? "◷ " : "";
+      snprintf(label, sizeof label, "%s%s%s%s", cache, name, *provider ? "   ·   " : "", provider);
+      mp_option(0, label, row_desc(i), S.zone == 0 && S.idx == i, S.kind[i] != R_PLAIN, 1);
+    }
+    return;
+  }
+#endif
   int rtl = app_rtl();
   float sx = sheet_x(), dx = S.x.v * (rtl ? -1 : 1);
   gfx_opacity_push(a);

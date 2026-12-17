@@ -4403,7 +4403,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     float hp = app_hold_progress();
     unsigned long long lk = lift_key(r, r->col);
 #if SB_REMOTE_PAD
-    int grouped = b->cine && !r->wide && ek >= .999f && btr_card_alpha() <= .001f;
+    int grouped = (r->isCw || (b->cine && !r->wide && ek >= .999f)) && btr_card_alpha() <= .001f;
     if (grouped)
       mp_poster_begin();
 #endif

@@ -718,7 +718,12 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
   if (wide) {
     /* the name over a fade (12 15 26 padding: the inset progress line sits under it), the time left in a chip */
     float lh = text_line_height(26), gh = 12 + lh + 26, lw = cp->left[0] ? cp->leftW : 0;
-    gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(224));
+#if SB_REMOTE_PAD
+    if (it->cw)
+      gfx_rrect_v(x, y, w, h, CARD_R, BLACK_A(0), BLACK_A(201));
+    else
+#endif
+      gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(224));
     text_draw(cp->lbl, app_rtl() ? x + w - 15 : x + 15, y + h - 26 - lh, 26, 600, WHITE_A(255), 0, w - 30 - lw,
               ALIGN_START);
     if (lw > 0)

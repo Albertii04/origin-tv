@@ -162,7 +162,7 @@ static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL he
     if (photo) {
       CGFloat k = MAX(artW / photo.size.width, h / photo.size.height);
       CGSize scaled = CGSizeMake(photo.size.width * k, photo.size.height * k);
-      [photo drawInRect:CGRectMake(w - (scaled.width + artW) / 2, (h - scaled.height) * (hero ? .34 : .5), scaled.width,
+      [photo drawInRect:CGRectMake(w - (scaled.width + artW) / 2, (h - scaled.height) * (hero ? .20 : .5), scaled.width,
                                    scaled.height)];
     } else {
       // Missing programme art: identify the broadcaster even if the EPG has no picture.
@@ -357,6 +357,10 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   NSString *_kind, *_query, *_genre, *_order;
   NSUInteger _revision;
   NSCache *_tiles;
+  // Keep the visible live tiles alive across cache eviction. A transient image miss must not swap back to a
+  // placeholder, or restart UIKit animations, on every render pass.
+  NSMutableDictionary *_visible, *_previous;
+  NSInteger _visibleMinute;
   NSArray *_featured;
   NSUInteger _featureIndex;
   double _rotateAt;
@@ -607,6 +611,8 @@ static void fillItem(NSDictionary *it, Item *out) {
     } ];
   }
   _rows = rows;
+  [_visible removeAllObjects];
+  [_previous removeAllObjects];
   [_tiles removeAllObjects];
   _dirty = YES;
 }
@@ -866,16 +872,32 @@ void mpgc_draw(int live, int section, int index, int focused, float x, float y, 
     it = entry(live, section, index);
   }
   BOOL program = hero || (live && section > 0);
-  UIImage *photo = program ? broadcastImage(it[@"poster"]) : nil;
-  NSString *key =
-      [NSString stringWithFormat:@"%d/%lu/%d/%g/%d/%ld", section, (unsigned long)(hero ? m->_featureIndex : index),
-                                 (hero || section == 0) && focused, w, photo != nil,
-                                 program ? (long)(NSDate.date.timeIntervalSince1970 / 60) : 0L];
-  UIImage *art = [m->_tiles objectForKey:key];
-  if (!art) {
-    art = program ? broadcast(CGSizeMake(w, h), it, photo, hero, focused, m->_featureIndex, m->_featured.count)
-                  : tile(CGSizeMake(w, h), it, focused);
-    [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
+  NSString *key = [NSString stringWithFormat:@"%d/%lu/%d/%g", section, (unsigned long)(hero ? m->_featureIndex : index),
+                                             (hero || section == 0) && focused, w];
+  UIImage *art;
+  if (live) {
+    NSDictionary *saved = m->_previous[key];
+    UIImage *photo = saved[@"photo"];
+    if (!photo && program)
+      photo = broadcastImage(it[@"poster"]);
+    if (saved && photo == saved[@"photo"] && [saved[@"minute"] integerValue] == m->_visibleMinute)
+      art = saved[@"tile"];
+    if (art)
+      m->_visible[key] = saved;
+    else {
+      art = program ? broadcast(CGSizeMake(w, h), it, photo, hero, focused, m->_featureIndex, m->_featured.count)
+                    : tile(CGSizeMake(w, h), it, focused);
+      NSMutableDictionary *record = [@{@"tile" : art, @"minute" : @(m->_visibleMinute)} mutableCopy];
+      if (photo)
+        record[@"photo"] = photo;
+      m->_visible[key] = record;
+    }
+  } else {
+    art = [m->_tiles objectForKey:key];
+    if (!art) {
+      art = tile(CGSizeMake(w, h), it, focused);
+      [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
+    }
   }
   mp_tile(art, x, y, w, h);
 }
@@ -974,6 +996,14 @@ void mpgc_profiles(void) {
 void mpgc_tick(void) {
   if (!app_splash_done || app_away())
     return;
+  if (onGuide()) {
+    MPCatalog *guide = catalog(1);
+    NSMutableDictionary *spare = guide->_previous;
+    guide->_previous = guide->_visible;
+    guide->_visible = spare ?: [NSMutableDictionary dictionary];
+    [guide->_visible removeAllObjects];
+    guide->_visibleMinute = (NSInteger)(NSDate.date.timeIntervalSince1970 / 60);
+  }
   mp_find_tick();
   if (mp_presenter().presentedViewController) {
     app_touch();
