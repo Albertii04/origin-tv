@@ -6552,7 +6552,8 @@ static void start_video(void) {
     mkv_close(mkv);
     mkv = NULL;
   }
-  if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
+  /* The Outpace TS socket is single-use. A parallel Matroska probe would race the decoder. */
+  if (!P.isHls && !P.isTrailer && strcmp(P.id, "mpgc-live") && !strncmp(P.url, "http", 4)) {
     int fl, idx = SB_WEBOS && !P.isP2p && hls_conv_available() &&
                   (P.r81.armed || (P.dts.deferUntil && resume_sec(&fl) > 0)); /* (#81) */
     mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one

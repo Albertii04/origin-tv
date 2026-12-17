@@ -19,6 +19,11 @@ rm -rf "$P"; mkdir -p "$A/Frameworks" "$OUT"
 
 # the binary, and the library it loads (libmpv with FFmpeg and the rest linked in); SDL, curl and OpenSSL are inside the binary
 cp "$B/Origin" "$A/Origin"
+if [ -n "${MPGC_OUTPACE_DIR:-}" ] && [ "$TVOS_SLICE" = device ]; then
+  nm "$A/Origin" | grep ' T _mpgc_ace_start$' >/dev/null
+  cp "$MPGC_OUTPACE_DIR/Outpace-LICENSE" "$A/Outpace-LICENSE"
+  cp "$ROOT/tools/apple/outpace/README.md" "$A/Outpace.md"
+fi
 strip -x "$A/Origin"
 if [ "$TVOS_SLICE" = device ] && [ -f "$ROOT/build/libsbengine.dylib" ]; then
   cp "$ROOT/build/libsbengine.dylib" "$A/"

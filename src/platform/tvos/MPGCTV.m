@@ -333,6 +333,99 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   }];
 }
 
+#if MPGC_OUTPACE
+extern void *mpgc_ace_start(const char *, const char *);
+extern int mpgc_ace_status(void *);
+extern void mpgc_ace_stop(void *);
+static void *aceHandle;
+static NSString *aceKey;
+static BOOL acePlaying;
+static __weak UIAlertController *aceProgress;
+
+static void stopAce(void) {
+  if (aceHandle)
+    mpgc_ace_stop(aceHandle);
+  aceHandle = NULL;
+  acePlaying = NO;
+  aceKey = nil;
+  [aceProgress dismissViewControllerAnimated:NO completion:nil];
+  aceProgress = nil;
+}
+
+static void startAce(NSString *input) {
+  NSString *cid = [input.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if ([cid hasPrefix:@"acestream://"])
+    cid = [cid substringFromIndex:12];
+  if (cid.length != 40 || [cid rangeOfCharacterFromSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location != NSNotFound) {
+    toast("Se necesita un identificador de 40 caracteres hexadecimales.", 4000, NULL);
+    return;
+  }
+  stopAce();
+  aceKey = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+  aceHandle = mpgc_ace_start(cid.UTF8String, aceKey.UTF8String);
+  if (!aceHandle) {
+    toast("No se pudo iniciar Outpace.", 3000, NULL);
+    return;
+  }
+  UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Ace Stream"
+      message:@"Buscando la señal P2P…" preferredStyle:UIAlertControllerStyleAlert];
+  aceProgress = progress;
+  [progress addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    aceProgress = nil;
+    stopAce();
+  }]];
+  [mp_presenter() presentViewController:progress animated:YES completion:nil];
+}
+
+static void promptAce(void) {
+  UIAlertController *panel = [UIAlertController alertControllerWithTitle:@"Abrir Ace Stream"
+      message:@"Introduce el ID de una emisión autorizada. Outpace es experimental. Otros participantes pueden ver tu dirección IP."
+      preferredStyle:UIAlertControllerStyleAlert];
+  [panel addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.placeholder = @"acestream://… o ID";
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+  }];
+  __weak UIAlertController *weakPanel = panel;
+  [panel addAction:[UIAlertAction actionWithTitle:@"Reproducir" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    NSString *input = weakPanel.textFields.firstObject.text;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (onGuide() && !app_away() && !mp_presenter().presentedViewController)
+        startAce(input);
+    });
+  }]];
+  [panel addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+  [mp_presenter() presentViewController:panel animated:YES completion:nil];
+}
+
+static void tickAce(void) {
+  if (!aceHandle)
+    return;
+  if (app_away() || (acePlaying ? !player_open() : !onGuide())) {
+    stopAce();
+    return;
+  }
+  if (acePlaying || aceProgress.isBeingPresented)
+    return;
+  int port = mpgc_ace_status(aceHandle);
+  if (port < 0) {
+    stopAce();
+    toast("No se encontró una señal disponible para ese ID.", 4500, NULL);
+  } else if (port > 0) {
+    [aceProgress dismissViewControllerAnimated:NO completion:nil];
+    aceProgress = nil;
+    Stream stream = {0};
+    snprintf(stream.url, sizeof stream.url, "http://127.0.0.1:%d/%s.ts", port, aceKey.UTF8String);
+    snprintf(stream.title, sizeof stream.title, "Ace Stream");
+    snprintf(stream.name, sizeof stream.name, "Outpace");
+    acePlaying = YES;
+    app_play(&stream, "tv", "mpgc-live", "mpgc-live", 1);
+  }
+}
+#endif
+
+
 @interface MPCatalog : NSObject {
 @public
   NSArray *_rows, *_movies, *_shows, *_events;
@@ -481,6 +574,12 @@ static void fillItem(NSDictionary *it, Item *out) {
 - (void)navigate:(NSString *)action {
   if (_busy)
     return;
+#if MPGC_OUTPACE
+  if (_live && [action isEqual:@"Ace Stream"]) {
+    promptAce();
+    return;
+  }
+#endif
   if (_live && ([action isEqual:@"Partidos"] || ([_kind isEqual:@"Partidos"] && [action isEqual:@"Actualizar"]))) {
     _kind = @"Partidos";
     _genre = _query = nil;
@@ -680,6 +779,10 @@ static void fillItem(NSDictionary *it, Item *out) {
     [status addObject:@"Sin resultados"];
   NSMutableArray *actions =
       _live ? [@[ @"Todo", @"Partidos", @"Fútbol", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
+#if MPGC_OUTPACE
+  if (_live)
+    [actions insertObject:@"Ace Stream" atIndex:2];
+#endif
   if (_live && sb_live_available())
     [actions addObject:@"Mis canales"];
   NSMutableArray *buttons = [NSMutableArray array];
@@ -830,12 +933,21 @@ static void fillItem(NSDictionary *it, Item *out) {
                       entry[@"station"], entry[@"description"]];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
                                                            preferredStyle:UIAlertControllerStyleAlert];
+#if MPGC_OUTPACE
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Introducir enlace Ace Stream" style:UIAlertActionStyleDefault
+                                           handler:^(UIAlertAction *action) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (onGuide() && !app_away() && !mp_presenter().presentedViewController)
+          promptAce();
+      });
+    }]];
+#endif
     [sheet addAction:[UIAlertAction actionWithTitle:@"Volver" style:UIAlertActionStyleCancel handler:nil]];
     [mp_presenter() presentViewController:sheet animated:YES completion:nil];
     return;
   }
   if ([entry[@"start"] timeIntervalSinceNow] > 0) {
-    NSString *info = [NSString stringWithFormat:@"%@   ·   %@\\n\\n%@", entry[@"station"], airtime(entry), entry[@"description"] ?: @""];
+    NSString *info = [NSString stringWithFormat:@"%@   ·   %@\n\n%@", entry[@"station"], airtime(entry), entry[@"description"] ?: @""];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"name"] message:info
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Ver el canal ahora" style:UIAlertActionStyleDefault
@@ -1110,6 +1222,9 @@ void mpgc_profiles(void) {
             }];
 }
 void mpgc_tick(void) {
+#if MPGC_OUTPACE
+  tickAce();
+#endif
   if (!app_splash_done || app_away())
     return;
   mp_shelf_tick();

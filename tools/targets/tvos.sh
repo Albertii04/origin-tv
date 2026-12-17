@@ -26,6 +26,12 @@ LIBS="-L$IBS/lib -lSDL2 -lcurl -lssl -lcrypto -liconv -lz -lc++ -framework UIKit
   -framework CoreBluetooth -framework Metal -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers \
   -framework CoreFoundation -Wl,-rpath,@executable_path/Frameworks"
 
+if [ -n "${MPGC_OUTPACE_DIR:-}" ] && [ "$TVOS_SLICE" = device ]; then
+  test -f "$MPGC_OUTPACE_DIR/libace_engine.a" || exit 1
+  TFLAGS="$TFLAGS -DMPGC_OUTPACE=1"
+  LIBS="$LIBS -L$MPGC_OUTPACE_DIR -lace_engine -framework SystemConfiguration -liconv"
+fi
+
 link_app() {
   local swift_dir
   swift_dir="$(dirname "$(xcrun -f swiftc)")/../lib/swift/$SDKNAME"

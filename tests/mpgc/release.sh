@@ -39,4 +39,9 @@ if strings "$bin" | grep -E 'MP_QA|QA42|QAResponder|qaWinner|qaSaver|qaPrimed|qa
   exit 1
 fi
 strings "$bin" | grep -Fx MPResults
+if [ -f "$app/Outpace-LICENSE" ]; then
+  test -s "$app/Outpace.md"
+  grep -q 'AFFERO GENERAL PUBLIC LICENSE' "$app/Outpace-LICENSE"
+  strings "$bin" | grep -Fx 'mpgc-live'
+fi
 echo 'MPGC.TV release checks passed'
