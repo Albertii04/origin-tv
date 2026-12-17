@@ -11,3 +11,4 @@
 NSArray *MPGCTitles(NSData *data, NSString *kind);
 NSArray *MPGCFilter(NSArray *items, NSString *query, NSString *kind, NSString *genre);
 long long MPGCVariant(NSData *data);
+NSArray *MPGCSections(NSArray *items, NSString *format, NSString *genre, NSString *order, NSSet *history);

@@ -3,7 +3,8 @@
 #include "core/stremio.h"
 
 // Data for the shared board. Tiles never enter the metadata or playback queues.
-enum { MP_DOCK = 1, MP_FILTER, MP_CHANNEL };
+enum { MP_DOCK = 1, MP_FILTER, MP_CHANNEL, MP_FEATURE };
+void mpgc_feature_move(int direction);
 typedef void (*MPRowSink)(void *board, const char *title, int role, int section, int count);
 void mpgc_rows(void *board, int live, MPRowSink add);
 void mpgc_fill(int live, int section, int index, Item *item, ColFolder *tile);
@@ -13,6 +14,7 @@ void mpgc_live_enter(void);
 int mpgc_addon_channels(void);
 const ColFolder *mpgc_provider(void);
 
+void mpgc_search_from(int tab);
 int mpgc_in_provider(void);
 void mpgc_header(void);
 void mpgc_header_focus(int index, int unused);

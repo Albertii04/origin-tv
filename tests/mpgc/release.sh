@@ -21,4 +21,6 @@ otool -L "$bin" | grep AVKit.framework
 nm -gU "$app/libsbengine.dylib" | grep _sbe_get
 strings "$bin" | grep -Fx MPFocusButton
 strings "$bin" | grep -Fx MPStage
+strings "$bin" | grep -Fx MPResults
+strings "$bin" | grep -Fx MPResultCell
 echo 'MPGC.TV release checks passed'

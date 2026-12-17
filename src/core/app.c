@@ -1244,6 +1244,11 @@ void topnav_draw(void) {
     float pk = profpanel_k(); /* the menu out: its card holds the picture */
     if (pk < 0.001f)
       app_profile_pic(px, py, PIC_D, 8);
+#if SB_REMOTE_PAD
+    if (!sb_signed_in() && !rtl)
+      text_draw("Vincular Stremio", px + PIC_D + 24, BAR_Y - text_line_height(23) / 2, 23, 500, WHITE_A(215), 0,
+                236, ALIGN_LEFT);
+#endif
     if (app_ptr_over(rtl ? px - 34 : px, BAR_Y - 30, PIC_D + 34, BAR_H)
 #if SB_REMOTE_PAD
         || (topNav.active && topNav.idx == NAV_SET)
@@ -1682,6 +1687,10 @@ void app_go(Scr s, const void *params, int noStack) {
   }
   topNav.active = 0;
   Scr old = SCR;
+#if SB_REMOTE_PAD
+  if (s == SCR_SEARCH && old != SCR_DETAIL && old != SCR_SEARCH)
+    mpgc_search_from(tab_of(old));
+#endif
   if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) {
     colorFrom = old;
     colorFromSet = 1;

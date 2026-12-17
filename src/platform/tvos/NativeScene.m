@@ -264,7 +264,36 @@ void mp_tile(UIImage *image, float x, float y, float w, float h) {
   view.layer.contentsRect = CGRectMake(0, 0, 1, 1);
   view.layer.cornerRadius = 0;
   view.clipsToBounds = NO;
+  if (w > 1600 && h > 400 && view.image && view.image != image && !UIAccessibilityIsReduceMotionEnabled()) {
+    CATransition *fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = .42;
+    [view.layer addAnimation:fade forKey:@"broadcast"];
+  }
   view.image = image;
+}
+// Dedicated class so a recycled sheet cannot inherit the dock's glass style.
+@interface MPDock : UIVisualEffectView
+@end
+@implementation MPDock
+@end
+void mp_dock(float x, float y, float w, float h) {
+  if (!drawing())
+    return;
+  MPDock *dock = (MPDock *)part(MPDock.class, frame(x, y, w, h), gfx_opacity_now());
+  if (!dock || dock.effect)
+    return;
+  if (@available(tvOS 26.0, *)) {
+    dock.cornerConfiguration = [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius fixedRadius:42]];
+    dock.effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+  } else {
+    dock.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark];
+    dock.layer.cornerRadius = 42;
+    dock.clipsToBounds = YES;
+    dock.layer.borderWidth = 1;
+    dock.layer.borderColor = [UIColor colorWithWhite:1 alpha:.16].CGColor;
+    dock.contentView.backgroundColor = [UIColor colorWithWhite:1 alpha:.075];
+  }
 }
 int mp_material(float x, float y, float w, float h, float radius) {
   if (!drawing())
@@ -650,7 +679,17 @@ static int command(UIPressType type) {
     }
     caption.text = label;
     caption.textColor = active ? UIColor.blackColor : UIColor.whiteColor;
-    button.backgroundColor = active ? UIColor.whiteColor : UIColor.clearColor;
+    UIColor *next = active ? UIColor.whiteColor : UIColor.clearColor;
+    if (![button.backgroundColor isEqual:next]) {
+      if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
+        fade.fromValue = (__bridge id)(button.layer.presentationLayer ?: button.layer).backgroundColor;
+        fade.toValue = (__bridge id)next.CGColor;
+        fade.duration = .2;
+        [button.layer addAnimation:fade forKey:@"focusFill"];
+      }
+      button.backgroundColor = next;
+    }
     caption.frame = CGRectInset(button.bounds, 10, 0);
     if (!hit.a) {
       CGFloat width = MIN(button.bounds.size.width - 58, ceil(caption.intrinsicContentSize.width));
@@ -747,7 +786,7 @@ static int command(UIPressType type) {
     BOOL found = NO;
     // The expanded title is composed of artwork, a gradient, badges and a
     // video cutout. Never let tvOS scale its bitmap independently of the rest.
-    BOOL cinematic = b.bounds.size.height >= 400 && b.bounds.size.width > 320;
+    BOOL cinematic = b.bounds.size.height >= 350 && b.bounds.size.width > 300;
     if (!cinematic && !b.playerKind && !b.binding.nav && b.bounds.size.height > 96 &&
         !CGRectIntersectsRect(b.frame, hole) && !UIAccessibilityIsReduceMotionEnabled()) {
       for (int j = nodeCount - 1; j >= 0; j--) {

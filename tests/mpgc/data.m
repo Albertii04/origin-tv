@@ -11,13 +11,48 @@ int main(int argc, char **argv) {
     assert(MPGCVariant([@"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\na\n" dataUsingEncoding:4]) == 2000000);
     NSDate *now = [NSDate dateWithTimeIntervalSince1970:0];
     MPGCGuide *g = [MPGCGuide guide:[@"<tv><programme channel='1' start='19700101000000 +0000' stop='19700101010000 "
-                                     @"+0000'><title>Fútbol</title></programme></tv>" dataUsingEncoding:4]
+                                     @"+0000'><title>Fútbol</title><desc>Partido de hoy</desc><icon "
+                                     @"src='https://test.invalid/1.jpg'/></programme></tv>" dataUsingEncoding:4]
                                  at:now];
     g.channels = c;
     NSArray *a = [g eventsAt:now];
     assert([a[0][@"live"] boolValue] && [a[0][@"sport"] boolValue]);
+    assert([a[0][@"description"] isEqual:@"Partido de hoy"] && [a[0][@"poster"] hasSuffix:@"1.jpg"]);
     assert([MPGCFilter(a, @"futbol", @"tv", nil) count] == 1);
     assert(![g eventsAt:[NSDate dateWithTimeIntervalSince1970:3600]][0][@"live"]);
+    // A provider can return duplicates and partial records. Keep the whole feed accessible even with sparse metadata.
+    NSArray *sample = @[
+      @{@"id" : @"A",
+        @"name" : @"Ámbar",
+        @"genres" : @[ @"Drama" ],
+        @"rating" : @7,
+        @"release" : @"2022"},
+      @{@"id" : @"B",
+        @"name" : @"Brisa",
+        @"genres" : @[ @"Acción" ],
+        @"rating" : @8,
+        @"release" : @"2023"},
+      @{@"id" : @"C",
+        @"name" : @"Cielo",
+        @"genres" : @[ @"Drama" ],
+        @"rating" : @8,
+        @"release" : @"2021"},
+      @{@"id" : @"D",
+        @"name" : @"Día",
+        @"genres" : @[]},
+      @{@"id" : @"B",
+        @"name" : @"Brisa",
+        @"genres" : @[ @"Acción" ]}
+    ];
+    NSArray *rows = MPGCSections(sample, @"Películas", nil, nil, [NSSet setWithObject:@"A"]);
+    assert([rows[0][@"items"] count] == 4);
+    assert([rows[1][@"items"][0][@"id"] isEqual:@"B"]);
+    assert([rows[2][@"name"] containsString:@"Según"]);
+    assert([rows[2][@"items"][0][@"id"] isEqual:@"C"]);
+    assert([rows[2][@"items"] count] == 2);
+    assert(MPGCSections(sample, @"Películas", @"Drama", nil, nil).count == 1);
+    assert(MPGCSections(sample, @"Películas", @"Animación", nil, nil).count == 0);
+    assert(MPGCFilter(sample, @"ambar", nil, @"Drama").count == 1);
     if (argc > 1) {
       NSString *root = @(argv[1]);
       NSData * (^data)(NSString *) = ^NSData *(NSString *file) {
@@ -38,6 +73,26 @@ int main(int argc, char **argv) {
         for (NSString *t in @[ @"movie", @"series" ]) {
           NSArray *m = MPGCTitles(data([p stringByAppendingString:t]), t);
           assert(m.count > 0);
+          NSArray *sections = MPGCSections(m, t, nil, nil, [NSSet set]);
+          printf("%s %s %lu titles, %lu shelves\n", p.UTF8String, t.UTF8String, (unsigned long)m.count,
+                 (unsigned long)sections.count);
+          assert(sections.count >= 4 && sections.count <= 12);
+          assert([sections[0][@"items"] count] == [NSSet setWithArray:[m valueForKey:@"id"]].count);
+          for (NSDictionary *row in sections) {
+            NSArray *ids = [row[@"items"] valueForKey:@"id"];
+            assert(ids.count == [NSSet setWithArray:ids].count);
+          }
+          NSString *genre = [m[0][@"genres"] firstObject];
+          if (genre) {
+            NSArray *filtered = MPGCSections(m, t, genre, @"Valoración", [NSSet setWithObject:m[0][@"id"]]);
+            assert(filtered.count > 0);
+            for (NSDictionary *row in filtered)
+              for (NSDictionary *it in row[@"items"]) {
+                assert([it[@"genres"] containsObject:genre]);
+                if ([row[@"name"] containsString:@"Según"])
+                  assert(![it[@"id"] isEqual:m[0][@"id"]]);
+              }
+          }
         }
     }
     puts("MPGC data OK");

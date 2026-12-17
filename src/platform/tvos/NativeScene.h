@@ -25,6 +25,7 @@ void mp_cutout(float x, float y, float w, float h, float radius, float opacity);
 void mp_binding(int selected, const char *label);
 void mp_player_target(float x, float y, float w, float h, int kind, int index, int selected, const char *label);
 
+void mp_dock(float x, float y, float w, float h);
 int mp_material(float x, float y, float w, float h, float radius);
 int mp_progress(float x, float y, float w, float h, float fraction, uint32_t color);
 int mp_symbol(const char *key, float x, float y, float size, uint32_t color);

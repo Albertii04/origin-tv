@@ -42,8 +42,8 @@ static NSData *expanded(NSData *input) {
   NSDateFormatter *_clock;
   NSString *_channel;
   NSDate *_start, *_stop;
-  NSMutableString *_title;
-  BOOL _inside;
+  NSMutableString *_title, *_desc, *_inside;
+  NSString *_poster;
 }
 + (NSArray *)channelsFromM3U:(NSString *)list {
   NSMutableDictionary *lookup = [NSMutableDictionary dictionary];
@@ -108,27 +108,37 @@ static NSData *expanded(NSData *input) {
     _channel = attrs[@"channel"];
     _start = [_clock dateFromString:attrs[@"start"] ?: @""];
     _stop = [_clock dateFromString:attrs[@"stop"] ?: @""];
-    _title = nil;
+    _title = _desc = _inside = nil;
+    _poster = nil;
   }
   if ([el isEqual:@"title"] && _channel.length && !_title) {
-    _inside = YES;
-    _title = [NSMutableString string];
+    _inside = _title = [NSMutableString string];
+  } else if (_channel.length && [el isEqual:@"desc"] && !_desc) {
+    _inside = _desc = [NSMutableString string];
+  } else if (_channel.length && [el isEqual:@"icon"] && [attrs[@"src"] hasPrefix:@"https://"]) {
+    _poster = attrs[@"src"];
   }
 }
 - (void)parser:(NSXMLParser *)p foundCharacters:(NSString *)s {
-  if (_inside)
-    [_title appendString:s];
+  if (_inside.length < 2048)
+    [_inside appendString:s];
 }
 - (void)parser:(NSXMLParser *)p didEndElement:(NSString *)el namespaceURI:(NSString *)ns qualifiedName:(NSString *)q {
-  if ([el isEqual:@"title"])
-    _inside = NO;
+  if ([el isEqual:@"title"] || [el isEqual:@"desc"])
+    _inside = nil;
   if (![el isEqual:@"programme"])
     return;
   if (_start && _stop && _channel.length && _title.length && [_stop timeIntervalSinceDate:_date] > 0 &&
       [_start timeIntervalSinceDate:_date] < 86400 && [_stop compare:_start] == NSOrderedDescending) {
     if (!self.schedule[_channel])
       self.schedule[_channel] = [NSMutableArray array];
-    [self.schedule[_channel] addObject:@{@"start" : _start, @"end" : _stop, @"name" : clean(_title)}];
+    [self.schedule[_channel] addObject:@{
+      @"start" : _start,
+      @"end" : _stop,
+      @"name" : clean(_title),
+      @"description" : clean(_desc) ?: @"",
+      @"poster" : _poster ?: @""
+    }];
   }
   _channel = nil;
 }
@@ -206,7 +216,7 @@ NSArray *MPGCTitles(NSData *data, NSString *kind) {
       genres = @[];
     NSMutableArray *valid = [NSMutableArray array];
     for (id g in genres)
-      if (str(g).length)
+      if (str(g).length && ![valid containsObject:localizedGenre(g)])
         [valid addObject:localizedGenre(g)];
     [out addObject:@{
       @"name" : m[@"name"],
@@ -250,4 +260,96 @@ long long MPGCVariant(NSData *data) {
         score = MAX(score, [[line substringFromIndex:NSMaxRange(r)] longLongValue]);
     }
   return score;
+}
+
+// Preserve access to the full feed, and derive smaller shelves from its metadata.
+// Personalization is local and only uses genres of titles in this provider's feed.
+NSArray *MPGCSections(NSArray *items, NSString *format, NSString *genre, NSString *order, NSSet *history) {
+  NSMutableArray *rows = [NSMutableArray array];
+  NSMutableSet *seen = [NSMutableSet set];
+  NSMutableArray *all = [NSMutableArray array];
+  NSCountedSet *interests = [NSCountedSet new];
+  for (NSDictionary *it in items) {
+    if ([seen containsObject:it[@"id"]])
+      continue;
+    [seen addObject:it[@"id"]];
+    [all addObject:it];
+    if ([history containsObject:it[@"id"]])
+      for (NSString *g in it[@"genres"])
+        [interests addObject:g];
+  }
+  NSArray *pool = MPGCFilter(all, nil, nil, genre);
+  if (!pool.count)
+    return @[];
+  NSMutableSet *signatures = [NSMutableSet set];
+  void (^add)(NSString *, NSArray *, NSUInteger) = ^(NSString *name, NSArray *list, NSUInteger max) {
+    if (!list.count)
+      return;
+    NSArray *slice = [list subarrayWithRange:NSMakeRange(0, MIN(list.count, max))];
+    NSString *signature = [[[slice subarrayWithRange:NSMakeRange(0, MIN(slice.count, 6))] valueForKey:@"id"]
+        componentsJoinedByString:@","];
+    if ([signatures containsObject:signature])
+      return;
+    [signatures addObject:signature];
+    [rows addObject:@{@"name" : name, @"kind" : @"poster", @"items" : slice}];
+  };
+  NSArray * (^sorted)(NSString *) = ^NSArray *(NSString *key) {
+    return [pool sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:key
+                                                                              ascending:[key isEqual:@"name"]] ]];
+  };
+  NSString *key = @{@"Título" : @"name", @"Valoración" : @"rating", @"Estreno" : @"release"}[order ?: @""];
+  NSString *heading = [NSString stringWithFormat:@"%@ · %@", format, key ? order : @"Populares"];
+  if (genre.length)
+    heading = [heading stringByAppendingFormat:@" · %@", genre];
+  add(heading, key ? sorted(key) : pool, NSUIntegerMax);
+  if (pool.count < 3)
+    return rows;
+  NSArray *rated = [sorted(@"rating")
+      filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *d, NSDictionary *bindings) {
+        return [d[@"rating"] doubleValue] > 0;
+      }]];
+  NSArray *fresh = [sorted(@"release")
+      filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *d, NSDictionary *bindings) {
+        return [d[@"release"] length] > 0;
+      }]];
+  add([format stringByAppendingString:@" · Más recientes"], fresh, 18);
+  NSMutableArray *choices = [NSMutableArray array];
+  for (NSDictionary *it in pool) {
+    if ([history containsObject:it[@"id"]])
+      continue;
+    double score = [it[@"rating"] doubleValue];
+    if (score <= 0)
+      continue;
+    for (NSString *g in it[@"genres"])
+      score += MIN(3, [interests countForObject:g]) * 1.75;
+    NSUInteger rank = [pool indexOfObjectIdenticalTo:it];
+    score += 2.75 * (1. - (double)rank / pool.count);
+    [choices addObject:@{@"score" : @(score), @"item" : it}];
+  }
+  [choices sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"score" ascending:NO] ]];
+  NSString *why = interests.count ? @"Según lo que estás viendo" : @"Recomendaciones";
+  add([NSString stringWithFormat:@"%@ · %@", format, why], [choices valueForKey:@"item"], 16);
+  add([format stringByAppendingString:@" · Mejor valoradas"], rated, 20);
+  if (key)
+    add([format stringByAppendingString:@" · Populares"], pool, 24);
+  NSMutableDictionary *groups = [NSMutableDictionary dictionary];
+  for (NSDictionary *it in pool)
+    for (NSString *g in it[@"genres"]) {
+      if ([g isEqual:genre])
+        continue;
+      if (!groups[g])
+        groups[g] = [NSMutableArray array];
+      [groups[g] addObject:it];
+    }
+  NSArray *genres = [groups.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+    NSUInteger x = [groups[a] count], y = [groups[b] count];
+    return x == y ? [a localizedCaseInsensitiveCompare:b] : x > y ? NSOrderedAscending : NSOrderedDescending;
+  }];
+  for (NSString *g in genres) {
+    if (rows.count >= 12 || [groups[g] count] < 3)
+      break;
+    NSString *label = genre.length ? [NSString stringWithFormat:@"%@ y %@", genre, g] : g;
+    add([NSString stringWithFormat:@"%@ · %@", format, label], groups[g], 24);
+  }
+  return rows;
 }

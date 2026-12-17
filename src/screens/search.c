@@ -1240,6 +1240,9 @@ static void query_clear(int a, int b) {
   type_key(NK + 2);
 }
 static void draw(void) {
+#if SB_REMOTE_PAD
+  return; /* MPGCSearch presents the tvOS keyboard and results. Keep the search model ticking. */
+#endif
   int rtl = app_rtl();
   float ia = ease_apply(EASE_CSS_EASE, timer_x(&S.in)), iy = 22 * (1 - ia);
   int act = !topNav.active;

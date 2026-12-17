@@ -1,6 +1,7 @@
 // Platform catalogs and live guide supply data to the same UIKit stage as Movies.
 #include "MPGCBoard.h"
 #import "MPGCData.h"
+#import "MPGCSearch.h"
 #include "NativeScene.h"
 #include "core/app.h"
 #include "core/hit.h"
@@ -100,6 +101,180 @@ static UIImage *brand(NSDictionary *item) {
   }
   return images[code];
 }
+// Only request art for visible broadcasts. A missing image must never block the guide.
+static UIImage *broadcastImage(NSString *url) {
+  if (!url.length)
+    return nil;
+  static NSCache *cache;
+  static NSMutableSet *pending;
+  if (!cache) {
+    cache = [NSCache new];
+    cache.totalCostLimit = 20 * 1024 * 1024;
+    pending = [NSMutableSet set];
+  }
+  id hit = [cache objectForKey:url];
+  if (hit)
+    return hit == NSNull.null ? nil : hit;
+  if (pending.count < 8 && ![pending containsObject:url]) {
+    [pending addObject:url];
+    download([NSURL URLWithString:url], 10, ^(NSData *data) {
+      [pending removeObject:url];
+      UIImage *photo = data.length ? [UIImage imageWithData:data] : nil;
+      if (photo)
+        photo = [photo imageByPreparingThumbnailOfSize:CGSizeMake(1080, 860)] ?: photo;
+      [cache setObject:photo ?: NSNull.null forKey:url cost:photo ? photo.size.width * photo.size.height * 4 : 4096];
+    });
+  }
+  return nil;
+}
+static void liveText(NSString *text, CGRect rect, CGFloat size, UIFontWeight weight, UIColor *color) {
+  NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+  style.lineBreakMode = rect.size.height >= 2.4 * size ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+  [text drawWithRect:rect
+             options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
+          attributes:@{
+            NSParagraphStyleAttributeName : style,
+            NSFontAttributeName : [UIFont systemFontOfSize:size weight:weight],
+            NSForegroundColorAttributeName : color
+          }
+             context:nil];
+}
+static void pill(CGRect rect, UIColor *color) {
+  [color setFill];
+  [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:rect.size.height / 2] fill];
+}
+static UIImage *broadcast(CGSize size, NSDictionary *it, UIImage *photo, BOOL hero, BOOL focus, NSUInteger index,
+                          NSUInteger total) {
+  UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+  format.scale = 1;
+  return [[[UIGraphicsImageRenderer alloc]
+      initWithSize:size
+            format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGFloat w = size.width, h = size.height;
+    CGRect bounds = (CGRect){CGPointZero, size};
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:hero ? 32 : 22];
+    [path addClip];
+    BOOL on = [it[@"live"] boolValue], sport = [it[@"sport"] boolValue];
+    UIColor *base = ink(sport ? 0x092b2b : 0x151d31), *accent = ink(sport ? 0x78efcb : 0xabcaff);
+    [base setFill];
+    UIRectFill(bounds);
+    CGFloat artW = hero ? 1010 : 135;
+    if (photo) {
+      CGFloat k = MAX(artW / photo.size.width, h / photo.size.height);
+      CGSize scaled = CGSizeMake(photo.size.width * k, photo.size.height * k);
+      [photo drawInRect:CGRectMake(w - (scaled.width + artW) / 2, (h - scaled.height) * (hero ? .34 : .5), scaled.width,
+                                   scaled.height)];
+    } else {
+      // Missing programme art: identify the broadcaster even if the EPG has no picture.
+      NSString *station = it[@"station"] ?: it[@"name"] ?: @"";
+      CGFloat hue = fmod(([station hash] % 360) / 360. + .55, 1);
+      UIColor *tint = [UIColor colorWithHue:hue saturation:.76 brightness:.86 alpha:1];
+      CGContextRef c = ctx.CGContext;
+      CGContextSaveGState(c);
+      CGRect panel = CGRectMake(w - artW, 0, artW, h);
+      CGContextClipToRect(c, panel);
+      [tint setFill];
+      UIRectFill(panel);
+      for (int j = 0; j < 5; j++) {
+        [[UIColor colorWithWhite:j % 2 ? 1 : 0 alpha:.12] setStroke];
+        CGFloat radius = artW * (.18 + .16 * j);
+        CGContextSetLineWidth(c, artW * .14);
+        CGContextStrokeEllipseInRect(c, CGRectMake(w - .15 * artW - radius, .16 * h - radius, 2 * radius, 2 * radius));
+      }
+      CGContextRestoreGState(c);
+      if (station.length && it[@"sources"]) {
+        NSString *mark = [station stringByReplacingOccurrencesOfString:@"Teledeporte" withString:@"tdp"];
+        if (!hero && mark.length > 6) {
+          NSArray *words = [mark componentsSeparatedByString:@" "];
+          NSMutableString *shortName = [NSMutableString string];
+          for (NSString *word in words)
+            if (word.length && shortName.length < 3)
+              [shortName appendString:[word substringWithRange:[word rangeOfComposedCharacterSequenceAtIndex:0]]];
+          mark = words.count == 1 ? [mark substringToIndex:NSMaxRange([mark rangeOfComposedCharacterSequenceAtIndex:1])]
+                                  : shortName.uppercaseString;
+        }
+        CGFloat fs = hero ? 124 : 41, limit = hero ? 590 : 100;
+        UIFont *font;
+        CGSize textSize;
+        do {
+          font = [UIFont systemFontOfSize:fs weight:UIFontWeightHeavy];
+          textSize = [mark sizeWithAttributes:@{NSFontAttributeName : font}];
+          fs -= 2;
+        } while (textSize.width > limit && fs > 16);
+        CGFloat left = w - artW * (hero ? .357 : .426) - textSize.width / 2;
+        [mark drawAtPoint:CGPointMake(left, (h - textSize.height) / 2)
+            withAttributes:@{NSFontAttributeName : font, NSForegroundColorAttributeName : UIColor.whiteColor}];
+      }
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[
+      (id)base.CGColor, (id)[base colorWithAlphaComponent:hero ? .85 : .38].CGColor,
+      (id)[base colorWithAlphaComponent:.04].CGColor
+    ];
+    CGFloat stops[] = {0, .33, 1};
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
+    CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointMake(w - artW - 45, 0),
+                                CGPointMake(w - artW * (hero ? .32 : .56), 0),
+                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+    NSString *station = it[@"station"] ?: it[@"group"] ?: @"";
+    CGFloat progress = 0;
+    if (on)
+      progress = MIN(1, MAX(0, -[it[@"start"] timeIntervalSinceNow] / [it[@"end"] timeIntervalSinceDate:it[@"start"]]));
+    if (hero) {
+      BOOL playable = it[@"sources"] != nil;
+      NSString *heading = !playable       ? @"TV EN DIRECTO"
+                          : !it[@"start"] ? station
+                                          : [NSString stringWithFormat:@"%@    ·    %@", station, airtime(it)];
+      pill(CGRectMake(56, 58, 14, 14), on ? ink(0xff5264) : accent);
+      liveText(heading, CGRectMake(86, 47, 922, 40), 26, UIFontWeightSemibold, accent);
+      NSString *name = it[@"name"];
+      CGFloat fs = 58;
+      while (fs > 40 &&
+             [name sizeWithAttributes:@{NSFontAttributeName : [UIFont systemFontOfSize:fs weight:UIFontWeightBold]}]
+                     .width > 920)
+        fs -= 2;
+      liveText(name, CGRectMake(54, 98, 940, 83), fs, UIFontWeightBold, UIColor.whiteColor);
+      NSString *desc = [it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"";
+      liveText(desc, CGRectMake(56, 187, 902, 101), 27, UIFontWeightRegular, ink(0xd5dbea));
+      if (playable) {
+        pill(CGRectMake(56, 318, 214, 65), focus ? UIColor.whiteColor : ink(0x38435a));
+        UIColor *fg = focus ? UIColor.blackColor : UIColor.whiteColor;
+        [[[UIImage systemImageNamed:@"play.fill"] imageWithTintColor:fg
+                                                       renderingMode:UIImageRenderingModeAlwaysOriginal]
+            drawInRect:CGRectMake(83, 340, 20, 22)];
+        liveText(@"Ver ahora", CGRectMake(117, 333, 146, 40), 27, UIFontWeightSemibold, fg);
+        if (on) {
+          pill(CGRectMake(312, 347, 287, 7), [UIColor colorWithWhite:1 alpha:.22]);
+          pill(CGRectMake(312, 347, MAX(7, 287 * progress), 7), accent);
+          liveText([NSString stringWithFormat:@"Quedan %ld min", (long)ceil([it[@"end"] timeIntervalSinceNow] / 60)],
+                   CGRectMake(626, 334, 292, 40), 25, UIFontWeightRegular, ink(0xe2e7f2));
+        }
+      }
+      for (NSUInteger i = 0; i < total; i++)
+        pill(CGRectMake(w - total * 24 - 38 + i * 24, h - 42, 12, 12), [UIColor colorWithWhite:1
+                                                                                         alpha:i == index ? 1 : .45]);
+      if (focus) {
+        [UIColor.whiteColor setStroke];
+        path.lineWidth = 7;
+        [path stroke];
+      }
+    } else {
+      NSString *time = airtime(it);
+      if (on)
+        time = [time stringByReplacingOccurrencesOfString:@"EN DIRECTO" withString:@"AHORA"];
+      liveText(time, CGRectMake(21, 19, 282, 29), 20, UIFontWeightSemibold, accent);
+      liveText(it[@"name"], CGRectMake(20, 54, 277, 68), 26, UIFontWeightBold, UIColor.whiteColor);
+      liveText(it[@"station"]?:it[@"next"]?:@"Ver canal",CGRectMake(21,133,273,33),22,UIFontWeightRegular,ink(0xc8d1e4));
+      if (on) {
+        pill(CGRectMake(21, 171, 250, 5), [UIColor colorWithWhite:1 alpha:.22]);
+        pill(CGRectMake(21, 171, MAX(5, 250 * progress), 5), accent);
+      }
+    }
+  }];
+}
+
 static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   return [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
     CGRect rect = (CGRect){CGPointZero, size};
@@ -160,37 +335,14 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
         return;
       }
     }
-    BOOL channel = item[@"sources"] != nil;
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.alignment = channel ? NSTextAlignmentLeft : NSTextAlignmentCenter;
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSString *word = item[@"name"];
-    CGFloat fontSize = filter ? 27 : 30;
-    UIFont *font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
-    while (fontSize > 26 && [word sizeWithAttributes:@{NSFontAttributeName : font}].width > size.width - 36)
-      font = [UIFont systemFontOfSize:--fontSize weight:UIFontWeightBold];
-    [word drawInRect:CGRectMake(18, channel ? 64 : (size.height - font.lineHeight) / 2, size.width - 36,
-                                font.lineHeight + 2)
-        withAttributes:@{
-          NSParagraphStyleAttributeName : style,
-          NSFontAttributeName : font,
-          NSForegroundColorAttributeName : filter && focused ? UIColor.blackColor : UIColor.whiteColor
-        }];
-    if (channel) {
-      [airtime(item) drawInRect:CGRectMake(18, 19, size.width - 36, 35)
-                 withAttributes:@{
-                   NSFontAttributeName : [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold],
-                   NSForegroundColorAttributeName : ink(0x76ece0),
-                   NSParagraphStyleAttributeName : style
-                 }];
-      NSString *station = item[@"station"] ?: @"Abrir canal";
-      [station drawInRect:CGRectMake(18, 119, size.width - 36, 38)
-           withAttributes:@{
-             NSFontAttributeName : [UIFont systemFontOfSize:25 weight:UIFontWeightMedium],
-             NSForegroundColorAttributeName : ink(0xc3cde4),
-             NSParagraphStyleAttributeName : style
-           }];
+    if ([item[@"chosen"] boolValue]) {
+      pill(CGRectMake(size.width / 2 - 26, size.height - 10, 52, 5), focused ? ink(0x235ac0) : ink(0x91bdff));
     }
+    NSString *name = item[@"name"];
+    UIFont *font = [UIFont systemFontOfSize:26 weight:UIFontWeightSemibold];
+    CGFloat width = [name sizeWithAttributes:@{NSFontAttributeName : font}].width;
+    liveText(name, CGRectMake((size.width - width) / 2, (size.height - 34) / 2, width + 5, 36), 26,
+             UIFontWeightSemibold, focused ? UIColor.blackColor : UIColor.whiteColor);
   }];
 }
 
@@ -205,6 +357,10 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   NSString *_kind, *_query, *_genre, *_order;
   NSUInteger _revision;
   NSCache *_tiles;
+  NSArray *_featured;
+  NSUInteger _featureIndex;
+  double _rotateAt;
+  NSDate *_builtAt;
 }
 - (void)rebuild;
 - (void)open:(NSDictionary *)provider live:(BOOL)live;
@@ -214,7 +370,7 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   if ((self = [super init])) {
     _cache = [NSMutableDictionary dictionary];
     _tiles = [NSCache new];
-    _tiles.totalCostLimit = 16 * 1024 * 1024;
+    _tiles.totalCostLimit = 32 * 1024 * 1024;
   }
   return self;
 }
@@ -231,27 +387,56 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
   [mp_presenter() presentViewController:a animated:YES completion:nil];
 }
+static void fillItem(NSDictionary *it, Item *out) {
+#define COPY_FIELD(field) snprintf(out->field, sizeof out->field, "%s", [it[@ #field] UTF8String] ?: "")
+  COPY_FIELD(id);
+  COPY_FIELD(type);
+  COPY_FIELD(name);
+  COPY_FIELD(poster);
+  COPY_FIELD(background);
+  COPY_FIELD(description);
+#undef COPY_FIELD
+}
 - (void)query {
-  UIAlertController *a =
-      [UIAlertController alertControllerWithTitle:_live ? @"Buscar programa o canal"
-                                                        : [@"Buscar en " stringByAppendingString:_provider[@"name"]]
-                                          message:nil
-                                   preferredStyle:UIAlertControllerStyleAlert];
-  [a addTextFieldWithConfigurationHandler:^(UITextField *field) {
-    field.text = self->_query;
-    field.placeholder = @"Escribe o usa el dictado";
-  }];
-  __weak UIAlertController *alert = a;
-  [a addAction:[UIAlertAction
-                   actionWithTitle:@"Buscar"
-                             style:UIAlertActionStyleDefault
-                           handler:^(UIAlertAction *action) {
-                             self->_query = [alert.textFields.firstObject.text
-                                 stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-                             [self rebuild];
-                           }]];
-  [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
-  [mp_presenter() presentViewController:a animated:YES completion:nil];
+  NSString *title = _live ? @"Buscar programa o canal" : [@"Buscar en " stringByAppendingString:_provider[@"name"]];
+  if (_kind.length)
+    title = [title stringByAppendingFormat:@" · %@", _kind];
+  if (_genre.length)
+    title = [title stringByAppendingFormat:@" · %@", _genre];
+  __block NSArray *snapshot = nil, *matches = nil;
+  mp_find(
+      title, _query,
+      ^NSArray *(NSString *q) {
+        if (snapshot == self->_rows && [q isEqual:self->_query] && matches)
+          return matches;
+        snapshot = self->_rows;
+        self->_query = q;
+        NSMutableArray *items = [NSMutableArray array];
+        NSMutableSet *seen = [NSMutableSet set];
+        for (NSDictionary *row in self->_rows) {
+          if ([row[@"kind"] isEqual:@"filter"])
+            continue;
+          for (NSDictionary *it in row[@"items"]) {
+            id key = self->_live ? @[ it[@"id"], it[@"start"] ?: NSNull.null ] : it[@"id"];
+            if ([seen containsObject:key])
+              continue;
+            [seen addObject:key];
+            [items addObject:it];
+          }
+        }
+        matches = MPGCFilter(items, q, nil, nil);
+        return matches;
+      },
+      ^(NSDictionary *it) {
+        if (it[@"sources"]) {
+          if (!self->_busy)
+            [self play:it];
+        } else {
+          Item item = {0};
+          fillItem(it, &item);
+          app_open_item(&item);
+        }
+      });
 }
 - (void)navigate:(NSString *)action {
   if (_busy)
@@ -302,13 +487,6 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
     [self rebuild];
   }
 }
-- (NSArray *)sorted:(NSArray *)items {
-  NSArray *result = MPGCFilter(items, _query, nil, _genre);
-  NSString *key = @{@"Estreno" : @"release", @"Valoración" : @"rating", @"Título" : @"name"}[_order ?: @""];
-  return key ? [result sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:key
-                                                                                    ascending:[key isEqual:@"name"]] ]]
-             : result;
-}
 - (void)rebuild {
   NSMutableArray *rows = [NSMutableArray array];
   void (^add)(NSString *, NSString *, NSArray *) = ^(NSString *name, NSString *kind, NSArray *items) {
@@ -319,25 +497,60 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
   if (_live) {
     [status addObject:@"TV en directo"];
     NSDate *now = [NSDate date];
+    _builtAt = now;
     _events = [_guide eventsAt:now];
     NSMutableArray *live = [NSMutableArray array], *later = [NSMutableArray array], *channels = [NSMutableArray array];
     BOOL sports = [_kind isEqual:@"Deportes"];
-    for (NSDictionary *e in MPGCFilter(_events, _query, nil, nil)) {
+    for (NSDictionary *e in _events) {
       if (!e[@"start"] || (sports && ![e[@"sport"] boolValue]) || (_genre && ![e[@"group"] isEqual:_genre]))
         continue;
       [([e[@"live"] boolValue] ? live : later) addObject:e];
     }
-    for (NSDictionary *ch in MPGCFilter(_guide.channels, _query, nil, nil)) {
+    for (NSDictionary *ch in _guide.channels) {
       if ((!sports || [ch[@"group"] isEqual:@"Deportivos"]) && (!_genre || [ch[@"group"] isEqual:_genre]))
         [channels addObject:ch];
     }
+    [later sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES] ]];
+    NSMutableArray *featured = [NSMutableArray array], *matches = [NSMutableArray array];
+    NSMutableSet *featuredNames = [NSMutableSet set];
+    for (NSDictionary *e in live) {
+      if ([e[@"sport"] boolValue])
+        [matches addObject:e];
+      if (featured.count < 6 && [e[@"poster"] length] && ![featuredNames containsObject:e[@"name"]]) {
+        [featuredNames addObject:e[@"name"]];
+        [featured addObject:e];
+      }
+    }
+    if (!featured.count) {
+      NSArray *fallback = live.count ? live : channels;
+      [featured addObjectsFromArray:[fallback subarrayWithRange:NSMakeRange(0, MIN(6, fallback.count))]];
+    }
+    _featured = featured;
+    _featureIndex = 0;
+    _rotateAt = app_now() + 9;
     if (![_kind isEqual:@"Canales"] && ![_kind isEqual:@"Mis canales"]) {
-      add(sports ? @"Deportes en emisión" : @"En emisión", @"tv", live);
-      [later sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES] ]];
+      add(sports ? @"Deportes en emisión" : @"Ahora en directo", @"tv", live);
+      if (!sports && matches.count && matches.count < live.count)
+        add(@"Deportes en directo", @"tv", matches);
       add(@"A continuación", @"tv", later);
     }
-    if (![_kind isEqual:@"Mis canales"])
+    if (![_kind isEqual:@"Mis canales"]) {
       add(@"Canales", @"tv", channels);
+      if (!sports && !_genre.length) {
+        NSMutableOrderedSet *groups = [NSMutableOrderedSet orderedSet];
+        for (NSDictionary *ch in channels)
+          if ([ch[@"group"] length])
+            [groups addObject:ch[@"group"]];
+        for (NSString *group in groups) {
+          NSMutableArray *local = [NSMutableArray array];
+          for (NSDictionary *ch in channels)
+            if ([ch[@"group"] isEqual:group])
+              [local addObject:ch];
+          if (local.count > 2)
+            add(group, @"tv", local);
+        }
+      }
+    }
     if (_guide && !_guide.schedule.count)
       [status addObject:@"Guía no disponible"];
     if (!_guide)
@@ -346,39 +559,53 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
       [status addObject:@"Sin conexión a los canales. Pulsa Actualizar."];
   } else {
     [status addObject:_provider[@"name"]];
-    if (![_kind isEqual:@"Series"])
-      add(@"Películas", @"poster", [self sorted:_movies]);
-    if (![_kind isEqual:@"Películas"])
-      add(@"Series", @"poster", [self sorted:_shows]);
+    NSMutableSet *history = [NSMutableSet set];
+    if ((_movies.count || _shows.count) && sb_signed_in()) {
+      ItemList watching = {0};
+      lib_cw_items(&watching);
+      for (int i = 0; i < watching.n; i++)
+        [history addObject:@(watching.items[i].id)];
+      itemlist_clear(&watching);
+    }
+    NSArray *films = [_kind isEqual:@"Series"] ? @[] : MPGCSections(_movies, @"Películas", _genre, _order, history);
+    NSArray *series = [_kind isEqual:@"Películas"] ? @[] : MPGCSections(_shows, @"Series", _genre, _order, history);
+    for (NSUInteger i = 0; i < MAX(films.count, series.count); i++) {
+      if (i < films.count)
+        [rows addObject:films[i]];
+      if (i < series.count)
+        [rows addObject:series[i]];
+    }
     if (!_movies || !_shows)
       [status addObject:@"Cargando…"];
     else if (!_movies.count || !_shows.count)
       [status addObject:@"Faltan títulos. Vuelve a cargar la sección."];
   }
-  for (NSString *s in @[ _kind ?: @"", _genre ?: @"", _query ?: @"", _order ?: @"" ])
+  for (NSString *s in @[ _kind ?: @"", _genre ?: @"", _order ?: @"" ])
     if (s.length)
       [status addObject:s];
   if (![_kind isEqual:@"Mis canales"] && !rows.count && (!_live || _guide) && (_live || (_movies && _shows)))
     [status addObject:@"Sin resultados"];
-  if (!_live && _kind.length && rows.count)
-    [status removeObject:_kind];
-  if (!_live && status.count > 1 && rows.count) {
-    NSString *filters = [[status subarrayWithRange:NSMakeRange(1, status.count - 1)] componentsJoinedByString:@" · "];
-    for (NSInteger n = 0; n < rows.count; n++) {
-      NSMutableDictionary *r = [rows[n] mutableCopy];
-      r[@"name"] = [NSString stringWithFormat:@"%@   ·   %@", r[@"name"], filters];
-      rows[n] = r;
-    }
-  }
   NSMutableArray *actions =
       _live ? [@[ @"Todo", @"Deportes", @"Canales", @"Categorías", @"Buscar", @"Actualizar" ] mutableCopy] : nil;
   if (_live && sb_live_available())
     [actions addObject:@"Mis canales"];
   NSMutableArray *buttons = [NSMutableArray array];
-  for (NSString *action in actions)
-    [buttons addObject:@{@"action" : action, @"name" : action}];
+  for (NSString *action in actions) {
+    BOOL chosen = [action isEqual:_kind ?: @"Todo"] || ([action isEqual:@"Categorías"] && _genre.length);
+    [buttons addObject:@{@"action" : action, @"name" : action, @"chosen" : @(chosen)}];
+  }
   [rows insertObject:@{@"name" : [status componentsJoinedByString:@"   ·   "], @"kind" : @"filter", @"items" : buttons}
              atIndex:0];
+  if (_live && !_featured.count && ![_kind isEqual:@"Mis canales"]) {
+    NSString *message = !_guide                  ? @"Cargando la programación…"
+                        : !_guide.channels.count ? @"No hay conexión con la guía"
+                                                 : @"Sin emisiones para este filtro";
+    _featured = @[ @{
+      @"name" : message,
+      @"description" : !_guide ? @"Preparando los canales y los horarios de hoy."
+                               : @"Prueba otro filtro o pulsa Actualizar para volver a cargar la guía."
+    } ];
+  }
   _rows = rows;
   [_tiles removeAllObjects];
   _dirty = YES;
@@ -550,15 +777,21 @@ static MPCatalog *catalog(int live) {
     model[!!live] = [MPCatalog new];
   return model[!!live];
 }
-static NSArray *dock(void) {
-  static NSArray *guest;
-  if (!guest)
-    guest = [platforms() arrayByAddingObject:@{@"name" : @"Vincular Stremio"}];
-  return sb_signed_in() ? platforms() : guest;
+void mpgc_feature_move(int direction) {
+  MPCatalog *m = catalog(1);
+  NSUInteger n = m->_featured.count;
+  if (n < 2)
+    return;
+  m->_featureIndex = (m->_featureIndex + (direction > 0 ? 1 : n - 1)) % n;
+  m->_rotateAt = app_now() + 9;
 }
 static NSDictionary *entry(int live, int section, int index) {
+  if (live && section == -2) {
+    MPCatalog *m = catalog(1);
+    return m->_featureIndex < m->_featured.count ? m->_featured[m->_featureIndex] : nil;
+  }
   NSArray *rows = catalog(live)->_rows;
-  NSArray *items = section < 0 ? dock() : (section < rows.count ? rows[section][@"items"] : nil);
+  NSArray *items = section < 0 ? platforms() : (section < rows.count ? rows[section][@"items"] : nil);
   return index >= 0 && index < items.count ? items[index] : nil;
 }
 void mpgc_live_enter(void) {
@@ -571,11 +804,13 @@ void mpgc_live_enter(void) {
 int mpgc_addon_channels(void) { return [catalog(1)->_kind isEqual:@"Mis canales"]; }
 void mpgc_rows(void *board, int live, MPRowSink add) {
   if (live < 0) {
-    add(board, "Plataformas", MP_DOCK, -1, (int)dock().count);
+    add(board, "Plataformas", MP_DOCK, -1, (int)platforms().count);
     return;
   }
   MPCatalog *m = catalog(live);
   m->_dirty = NO;
+  if (live && m->_featured.count && ![m->_kind isEqual:@"Mis canales"])
+    add(board, "Destacados", MP_FEATURE, -2, 1);
   int i = 0;
   for (NSDictionary *row in m->_rows) {
     if (!live && i == 0) {
@@ -595,14 +830,7 @@ void mpgc_fill(int live, int section, int index, Item *out, ColFolder *folder) {
     snprintf(folder->title, sizeof folder->title, "%s", title.UTF8String ?: "");
     return;
   }
-#define COPY_FIELD(field) snprintf(out->field, sizeof out->field, "%s", [it[@ #field] UTF8String] ?: "")
-  COPY_FIELD(id);
-  COPY_FIELD(type);
-  COPY_FIELD(name);
-  COPY_FIELD(poster);
-  COPY_FIELD(background);
-  COPY_FIELD(description);
-#undef COPY_FIELD
+  fillItem(it, out);
 }
 static int headerIndex;
 void mpgc_choose(int live, int section, int index) {
@@ -610,11 +838,12 @@ void mpgc_choose(int live, int section, int index) {
   if (!it)
     return;
   MPCatalog *m = catalog(live);
+  if (live && section == -2) {
+    if (it[@"sources"] && !m->_busy)
+      [m play:it];
+    return;
+  }
   if (section < 0) {
-    if (!it[@"code"]) {
-      app_go(SCR_LOGIN, NULL, 1);
-      return;
-    }
     [m open:it live:NO];
     const ColFolder *f = mpgc_provider();
     app_go(SCR_COL, &f, 0);
@@ -630,10 +859,22 @@ void mpgc_draw(int live, int section, int index, int focused, float x, float y, 
   NSDictionary *it = entry(live, section, index);
   if (!it)
     return;
-  NSString *key = [NSString stringWithFormat:@"%d/%d/%d/%g", section, index, section == 0 && focused, w];
+  BOOL hero = live && section == -2;
+  if (hero && app_now() >= m->_rotateAt && !m->_busy && !UIAccessibilityIsReduceMotionEnabled() &&
+      !UIAccessibilityIsVoiceOverRunning() && !mp_presenter().presentedViewController) {
+    mpgc_feature_move(1);
+    it = entry(live, section, index);
+  }
+  BOOL program = hero || (live && section > 0);
+  UIImage *photo = program ? broadcastImage(it[@"poster"]) : nil;
+  NSString *key =
+      [NSString stringWithFormat:@"%d/%lu/%d/%g/%d/%ld", section, (unsigned long)(hero ? m->_featureIndex : index),
+                                 (hero || section == 0) && focused, w, photo != nil,
+                                 program ? (long)(NSDate.date.timeIntervalSince1970 / 60) : 0L];
   UIImage *art = [m->_tiles objectForKey:key];
   if (!art) {
-    art = tile(CGSizeMake(w, h), it, focused);
+    art = program ? broadcast(CGSizeMake(w, h), it, photo, hero, focused, m->_featureIndex, m->_featured.count)
+                  : tile(CGSizeMake(w, h), it, focused);
     [m->_tiles setObject:art forKey:key cost:(NSUInteger)(w * h * 4)];
   }
   mp_tile(art, x, y, w, h);
@@ -733,6 +974,7 @@ void mpgc_profiles(void) {
 void mpgc_tick(void) {
   if (!app_splash_done || app_away())
     return;
+  mp_find_tick();
   if (mp_presenter().presentedViewController) {
     app_touch();
     return;
@@ -740,6 +982,10 @@ void mpgc_tick(void) {
   if (!mpgc_in_provider() && !onGuide())
     return;
   MPCatalog *m = catalog(SCR != SCR_COL);
+  if (onGuide() && m->_guide && !m->_busy && !app_overlay && [m->_builtAt timeIntervalSinceNow] < -60) {
+    [m rebuild];
+    board_refresh_quiet();
+  }
   if (m->_dirty && !app_overlay && !player_open())
     board_refresh_current();
 }

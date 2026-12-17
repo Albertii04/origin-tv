@@ -10188,7 +10188,7 @@ void player_draw(void) {
 #if SB_REMOTE_PAD
     if (P.mode == 2 && PG.tray && !P.tray.onBtn) {
       for (int i = 0; i < PG.ntab && i < P.tray.ntabs; i++)
-        mp_player_target(PG.tabX[i], PG.tabY, PG.tabW[i], PG.tabH, 3, i, P.tray.zone == 1 && i == P.tray.tab, NULL);
+        mp_player_target(PG.tabX[i], PG.tabY, PG.tabW[i], PG.tabH, 3, i, P.tray.zone == 1 && i == P.tray.tab, P.tray.tabs[i]);
       if (PG.src && src_tray()) {
         for (int i = 0; i < SR.n; i++) {
           float y = PG.srcTop + SR.r[i].y - SR.y.v;
@@ -10200,11 +10200,11 @@ void player_draw(void) {
           for (int i = 0; i < PG.nit[c] && i < P.tray.cols[c].n; i++)
             if (focusable(&P.tray.cols[c].items[i]) && PG.itY[c][i] < PG.colBot && PG.itY[c][i] + PG.itH[c][i] > PG.colTop)
               mp_player_target(PG.colX[c], PG.itY[c][i], PG.colW, PG.itH[c][i], 5 + c, i,
-                               P.tray.zone == 2 && c == P.tray.c && i == P.tray.r[c], NULL);
+                               P.tray.zone == 2 && c == P.tray.c && i == P.tray.r[c], P.tray.cols[c].items[i].lb);
       } else {
         for (int i = 0; i < PG.nrow && i < P.tray.n; i++)
           if (focusable(&P.tray.row[i]))
-            mp_player_target(PG.rowX[i], PG.rowY, PG.rowW[i], PG.rowH, 20, i, P.tray.zone == 0 && P.tray.idx == i, NULL);
+            mp_player_target(PG.rowX[i], PG.rowY, PG.rowW[i], PG.rowH, 20, i, P.tray.zone == 0 && P.tray.idx == i, P.tray.row[i].lb);
       }
     }
 #endif

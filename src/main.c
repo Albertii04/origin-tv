@@ -1047,7 +1047,7 @@ int main(int argc, char **argv) {
       }
     }
   } /* development: tests/nuvio */
-  // tvOS presents the same Home board to guests, with a sign-in tile in the dock.
+  // tvOS presents the same Home board to guests, with sign-in in the profile menu.
 #if SB_REMOTE_PAD
   {
 #else

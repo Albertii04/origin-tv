@@ -104,7 +104,7 @@ typedef struct {
   const ColFolder *tiles;
   int ntiles;
 #if SB_REMOTE_PAD
-  int mpRole, mpSection;
+  int mpRole, mpSection, mpCompact;
   ColFolder *localTiles;
 #endif
   int answered;
@@ -262,7 +262,13 @@ int board_focus_pos(int *row, int *col, int *nrows) {
 }
 static float card_w(const Row *r) {
 #if SB_REMOTE_PAD
-  if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER)
+  if (r->mpRole == MP_DOCK)
+    return 210;
+  if (r->mpRole == MP_FEATURE)
+    return SB_W - 96;
+  if (r->mpCompact && !r->ntiles && !r->wide)
+    return 240;
+  if (r->mpRole == MP_FILTER)
     return (SB_W - 96 - (r->ntiles - 1) * RGAP) / r->ntiles;
   if (r->mpRole == MP_CHANNEL)
     return 435;
@@ -274,16 +280,35 @@ static float card_h(const Row *r) {
   if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER)
     return r->mpRole == MP_DOCK ? card_w(r) * .6f : 72;
   if (r->mpRole == MP_CHANNEL)
-    return 184;
+    return 192;
+  if (r->mpRole == MP_FEATURE)
+    return 434;
+  if (r->mpCompact && !r->ntiles && !r->wide)
+    return 360;
 #endif
   return r->wide ? RW_H : RC_H;
 }
 static float row_h(const Row *r) {
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK)
+    return 46 + card_h(r) + 32;
+  if (r->mpRole == MP_FEATURE || r->mpRole == MP_FILTER)
+    return card_h(r) + 28;
+#endif
   return (18 + text_line_height(31) + 26 + card_h(r) + 34 + r->extra) * (r->closing ? r->hk : 1);
 } /* (a row closing: its height goes as the ones under it move up) */
 static float step_of(const Row *r) {
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK)
+    return card_w(r) + 56;
+#endif
   return card_w(r) + RGAP + (r->rank ? RANK_W : 0);
 }
+#if SB_REMOTE_PAD
+static float dock_left(const Row *r) {
+  return (SB_W - card_w(r) - (r->ntiles - 1) * step_of(r)) / 2;
+}
+#endif
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
@@ -304,7 +329,15 @@ static float cine_open_after(void) {
   }
   return v;
 }
-#define CARD_OPEN_W 800.0f /* 16:9 at a poster's height */
+static float open_width(const Row *r) {
+#if SB_REMOTE_PAD
+  if (r->mpCompact && !r->wide)
+    return 640;
+#else
+  (void)r;
+#endif
+  return 800;
+}
 /* Settings > Appearance > Poster cards: "wide" cuts a poster card from the title's wide picture (the look
    since 2.1.10); anything else, and the default, draws the addon's own poster and cuts the wide picture only for a
    title without one. Read again only when a setting changes. The one place that decides the default. */
@@ -504,6 +537,9 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   prep_free(r);
   snprintf(r->title, sizeof r->title, "%s", title);
   r->wide = wide;
+#if SB_REMOTE_PAD
+  r->mpCompact = b->kind == 0;
+#endif
   r->label = label;
   r->hidden = 1;
   r->closing = 0;
@@ -1327,6 +1363,10 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   }
   if (disc) {
     b->cine = b->dtype && strcmp(store_get("homeLayout", "cinematic"), "classic");
+#if SB_REMOTE_PAD
+    if (b->dtype == 5)
+      b->cine = 1;
+#endif
     if (b->dtype == 0 || b->dtype == 3)
       col_disc_rows(b); /* (the collections live on the Catalogue now; phones' Discover keeps them) */
   }
@@ -1467,6 +1507,12 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       }
       break;
     }
+#if SB_REMOTE_PAD
+    if (r->mpRole == MP_DOCK || r->mpRole == MP_FILTER) {
+      slide_row_k(r, 1);
+      continue;
+    }
+#endif
     tween_set(&r->off, r->col * step_of(r));
     tween_set(&r->pos, (float)r->col);
   }
@@ -3048,6 +3094,12 @@ static int board_key(Board *b, int k) {
     return k != K_BACK;
   } /* (no rows: Back still leaves) */
   Row *r = &b->rows[b->rowIdx];
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_FEATURE && (k == K_LEFT || k == K_RIGHT)) {
+    mpgc_feature_move(k == K_RIGHT ? 1 : -1);
+    return 1;
+  }
+#endif
   row_load(r); /* (the window has it loaded already: this is for a focus that landed some other way) */
   if (k == K_RIGHT)
     move_h(b, 1);
@@ -3143,6 +3195,21 @@ static void card_focus(int r, int c) {
 static void card_open_tick(Board *b, float dt) {
   const Row *r = b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
   int here = r && r->col < r->items.n && focusOn(b) && !app_overlay;
+#if SB_REMOTE_PAD
+  // Keep the poster, its neighbours and the details on a single timeline, even on a quick reversal to the header.
+  if (b->cine && !tv_reduce_motion()) {
+    int open = here && !r->wide && !r->ntiles;
+    if (open) {
+      if (b->expRow != b->rowIdx)
+        tween_set(&b->exp, 0);
+      b->expRow = b->rowIdx;
+      b->expCol = r->col;
+    }
+    tween_to(&b->exp, open, open ? .48f : .40f, EASE_TV);
+    tween_tick(&b->exp, dt);
+    return;
+  }
+#endif
   if (here && b->exp.to >= 1 && b->expRow != b->rowIdx && !r->wide && !r->ntiles) {
     b->expRow = b->rowIdx;
     b->expCol = r->col;
@@ -3345,6 +3412,10 @@ static void board_tick(float dt) {
     if (store_serial() != ser[si]) {
       ser[si] = store_serial();
       int c = strcmp(store_get("homeLayout", "cinematic"), "classic") != 0;
+#if SB_REMOTE_PAD
+      if (b->dtype == 5)
+        c = 1;
+#endif
       if (c != b->cine)
         board_rebuild();
     }
@@ -3381,9 +3452,16 @@ static void board_tick(float dt) {
     rows_window(b); /* (the focused row changed) */
   if (lay0(b)) { /* the focused row's details make room under it; the rows dock under the bar */
     int fo = focusOn(b);
+    float detailHeight = CINE_DET_H;
+#if SB_REMOTE_PAD
+    if (b->cine && !tv_reduce_motion()) {
+      fo = b->expRow == b->rowIdx;
+      detailHeight *= b->exp.v;
+    }
+#endif
     for (int i = 0; i < b->n; i++)
       b->rows[i].extra = b->cine && fo && i == b->rowIdx && b->rows[i].items.n && !b->rows[i].wide && !b->rows[i].ntiles
-                             ? CINE_DET_H
+                             ? detailHeight
                              : 0;
     tween_to(&b->topY, b->cine && !spotOn(b) && !(b->bill && topNav.active && !b->rowIdx) ? CINE_TOP : ROWS_TOP, 0.32f,
              EASE_WEB);
@@ -3505,6 +3583,11 @@ static void board_tick(float dt) {
     focus_tick(&r->pop, dt);
     nudge_tick(&r->nudge, dt);
     int gone = i < vi, show = i == vi || i == nx;
+#if SB_REMOTE_PAD
+    // Compact rows can expose a third or fourth shelf. The viewport already clips off-screen content.
+    if (b->kind == 0 || b->dtype == 5)
+      show = !gone;
+#endif
     if (r->closing)
       tween_to(&r->a, 0, 0.4f, EASE_CSS_EASEOUT); /* (its last title fades out with it, not in a flash) */
     else if (gone)
@@ -3698,7 +3781,7 @@ static void row_far_ahead(Row *r) {
   }
   if (r->col >= 0 && r->col < n) {
     char bu[512];
-    int fw = r->wide ? cw : (int)CARD_OPEN_W;
+    int fw = r->wide ? cw : (int)open_width(r);
     if (sb_bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, 1))
       img_ahead_shaped(bu, fw, ch, CARD_R, 1); /* the one the box shows, including in landscape rows */
   }
@@ -3731,7 +3814,7 @@ static void row_ahead(Row *r, int cw, int ch) {
       if (d && (img_budget_mb() < 80 || !img_has_room()))
         continue;
       if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
-        img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, 1);
+        img_ahead_shaped(bu, (int)open_width(r), ch, CARD_R, 1);
       continue;
     }
     if (!cp || !cp->crop)
@@ -3743,7 +3826,7 @@ static void row_ahead(Row *r, int cw, int ch) {
         img_ahead_shaped(lu, CROP_LOGO_W, CROP_LOGO_H, 0, -1);
       img_ahead_shaped(cp->art, cw, ch, CARD_R, 3);
     }
-    img_ahead_shaped(cp->art, (int)CARD_OPEN_W, ch, CARD_R, 1); /* the one the box shows */
+    img_ahead_shaped(cp->art, (int)open_width(r), ch, CARD_R, 1); /* the one the box shows */
   }
 }
 /* "its trailer is playing": three slim bars rising and falling out of step, on a small glass chip in the card's
@@ -3805,14 +3888,14 @@ static void card_peek(Board *b, const Row *r, int ri, int i, float x, float cw, 
 #if SB_WINDOWED
   int focused = focusOn(b) && ri == b->rowIdx && i == r->col;
   if (spotOn(b) || ri != b->rowIdx ||
-      (opens && !focused && !r->wide && (app_rtl() ? x + cw - CARD_OPEN_W < 24 : x + CARD_OPEN_W > SB_W - 24)))
+      (opens && !focused && !r->wide && (app_rtl() ? x + cw - open_width(r) < 24 : x + open_width(r) > SB_W - 24)))
     hit_peek_last();
 #elif SB_POINTER
   /* a TV's pointer: in the focused row, a card cut by the screen's edge or one whose opening would run past it */
   int focused = focusOn(b) && ri == b->rowIdx && i == r->col;
   if (ri == b->rowIdx && !focused &&
       (x < 0 || x + cw > SB_W ||
-       (opens && !r->wide && (app_rtl() ? x + cw - CARD_OPEN_W < 24 : x + CARD_OPEN_W > SB_W - 24))))
+       (opens && !r->wide && (app_rtl() ? x + cw - open_width(r) < 24 : x + open_width(r) > SB_W - 24))))
     hit_peek_last();
 #else
   (void)b;
@@ -4000,10 +4083,11 @@ static void row_lay(const Board *b, const Row *r, int ri, RowLay *L) {
     k--;
     t = 1;
   } /* (the first moment of a step back) */
-  float E = (r->wide ? 0 : CARD_OPEN_W - card_w(r)) * open;
+  float E = (r->wide ? 0 : open_width(r) - card_w(r)) * open;
   L->slot = slot_row(b, r, ri);
 #if SB_REMOTE_PAD
-  if (L->slot && !tv_reduce_motion()) {
+  if (b->cine && !tv_reduce_motion() && cur() == b && ri == b->rowIdx && ri == b->expRow && !r->wide && !r->ntiles) {
+    E = (open_width(r) - card_w(r)) * b->exp.v;
     L->slot = 0;
     L->shift = 0;
     L->a = k;
@@ -4022,7 +4106,7 @@ static void row_lay(const Board *b, const Row *r, int ri, RowLay *L) {
     L->b = -1;
     L->wA = 1;
     L->wB = 0;
-    L->exA = CARD_OPEN_W - card_w(r);
+    L->exA = open_width(r) - card_w(r);
     L->exB = 0;
     L->off = r->col * step;
     L->shift = (r->col - p) * step;
@@ -4075,7 +4159,7 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   int crop = cp && cp->crop && !r->wide;
   const char *cu = crop && img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 3) ? cp->art : crop ? cp->pre : "";
   float fc = crop ? img_shaped_focal(cu, (int)cw, (int)ch, CARD_R, 3) : -1; /* (the same from either: 64 columns) */
-  int fw = r->wide ? (int)cw : (int)CARD_OPEN_W;
+  int fw = r->wide ? (int)cw : (int)open_width(r);
   GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, 1);
   if (ph_hold())
     bt = 0;
@@ -4140,8 +4224,16 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
     gfx_image(bt, wx, cy, (float)fw, ch, 0, WHITE_A(255), 0, 0, 1, 1);
   if (!crop && !r->wide && cp && cp->art[0] && ek < 0.999f && !ph_hold() &&
       img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 0)) /* the poster the card showed fades out as it opens */
-    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
-              WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
+  {
+    GLuint poster = img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0);
+#if SB_REMOTE_PAD
+    // Crossfade across the entire expanding surface. Crop vertically to preserve the poster's aspect ratio.
+    float inset = .5f * (1 - cw / ow);
+    gfx_image(poster, ox, cy, ow, ch, CARD_R, WHITE_A((int)(255 * (1 - ek))), 0, inset, 1, 1 - inset);
+#else
+    gfx_image(poster, rtl ? ox + ow - cw : ox, cy, cw, ch, 0, WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
+#endif
+  }
   gfx_clip_pop();
   if (fc >= 0)
     crop_logo(it, cp, wx + left, cy, cw, ch, clampf(1 - 3 * ek, 0, 1));
@@ -4162,13 +4254,27 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   gfx_offset_push(nudge_x(&r->nudge), nudge_y(&r->nudge) + rx);
   if (ta < 1)
     gfx_opacity_push(ta);
-  text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18, 31, 600, RGB(0xe9, 0xe9, 0xee), 0, SB_W - 104,
-            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK) {
+    float left = dock_left(r) - 34;
+    mp_dock(left, y + 24, SB_W - 2 * left, card_h(r) + 48);
+  } else if (r->mpRole != MP_FEATURE && r->mpRole != MP_FILTER)
+#endif
+    text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18, 31, 600, RGB(0xe9, 0xe9, 0xee), 0, SB_W - 104,
+              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   if (ta < 1)
     gfx_opacity_pop();
   RowLay L;
   row_lay(b, r, ri, &L);
   float cy = y + 18 + lh + 26, step = step_of(r), off = L.off, cw = card_w(r), ch = card_h(r);
+  float tileLeft = 48;
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK) {
+    cy = y + 48;
+    tileLeft = dock_left(r);
+  } else if (r->mpRole == MP_FEATURE || r->mpRole == MP_FILTER)
+    cy = y + 14;
+#endif
 #if SB_PRECISE_POINTER_NAV
   if (SCR == SCR_HOME)
     hit_act(0, y, SB_W, cy + ch - y, home_wheel_area, ri, 0);
@@ -4229,7 +4335,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     if (exi > 0.5f) { /* beside the focus as the row slides: the card leaving the first place, closing */
       int hold;
       const CardPrep *cp = row_prep(r, i, load, &hold, NULL);
-      float ox = rtl ? x - exi : x, ow = cw + exi, eki = exi / (CARD_OPEN_W - cw);
+      float ox = rtl ? x - exi : x, ow = cw + exi, eki = exi / (open_width(r) - cw);
       card_hit(ox, cy, ow, ch, ri, i);
       gfx_rrect(ox, cy, ow, ch, CARD_R, RGB(0x12, 0x12, 0x14));
       card_wide(b, r, &r->items.items[i], cp, x, ox, ow, cy, cw, ch, eki, rtl, 0);
@@ -4262,7 +4368,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       (r->pfOpen != (active ? r->col + 1 : 0) ||
        app_now() >= r->wideAt)) { /* the wide pictures: asked as the focus lands and again every half second (an ask
                                      nobody repeats for 1.5 s is dropped) */
-    int landed = active && r->pfOpen != r->col + 1, fw0 = r->wide ? (int)cw : (int)CARD_OPEN_W;
+    int landed = active && r->pfOpen != r->col + 1, fw0 = r->wide ? (int)cw : (int)open_width(r);
     char wideSrc[512], smallSrc[512];
     r->pfOpen = active ? r->col + 1 : 0;
     r->wideAt = app_now() + 0.5;
@@ -4344,8 +4450,11 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         gfx_ring(ox, cy, ow, ch, CARD_R, 3, WHITE_A((int)(235 * va)));
       }
     } /* the video shows through, under the card's own edge */
-    if (b->cine && r->extra > 0)
+    if (b->cine && r->extra > 0) {
+      gfx_opacity_push(r->extra / CINE_DET_H);
       cine_details(b, rtl ? ox + ow : ox, cy + ch + 24, rtl);
+      gfx_opacity_pop();
+    }
     if (ra < 1)
       gfx_opacity_pop();
   }
@@ -4363,10 +4472,14 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         if (on != pass)
           continue;
         const ColFolder *f = &r->tiles[i];
-        float x = 48 + i * step - off;
+        float x = tileLeft + i * step - off;
         if (rtl)
           x = SB_W - x - cw;
         unsigned long long lk = lift_key(r, i);
+#if SB_REMOTE_PAD
+        if (r->mpRole == MP_FEATURE)
+          mpgc_fill(1, r->mpSection, i, NULL, &r->localTiles[i]);
+#endif
         card_hit(x, cy, cw, ch, ri, i);
         card_peek(b, r, ri, i, x, cw, 0);
 #if SB_REMOTE_PAD
@@ -4448,7 +4561,7 @@ static void home_pin(Board *b) {
     int cw = (int)card_w(r), ch = (int)card_h(r);
     if (r->col >= 0 && r->col < r->items.n) {
       char bu[512];
-      img_pin_shaped(sb_bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
+      img_pin_shaped(sb_bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)open_width(r), ch, CARD_R,
                      1);
     }
     for (int c = 0; c < 14 && c < r->items.n; c++) {
@@ -4844,6 +4957,15 @@ static int board_origin(float *x, float *y) {
     cx = SB_W - cx - cw;
   *x = cx + cw / 2;
   *y = cy + 18 + text_line_height(31) + 26 + ch / 2;
+#if SB_REMOTE_PAD
+  if (r->mpRole == MP_DOCK) {
+    *x = dock_left(r) + col * step_of(r) + cw / 2;
+    if (app_rtl())
+      *x = SB_W - *x;
+    *y = cy + 48 + ch / 2;
+  } else if (r->mpRole == MP_FEATURE || r->mpRole == MP_FILTER)
+    *y = cy + 14 + ch / 2;
+#endif
   return 1;
 }
 /* the library or the addon list changed under the board on screen: its rows reload where they stand, the
