@@ -1762,8 +1762,14 @@ void app_back(void) {
       app_go(SCR_HOME, NULL, 1);
       topNav.active = 0;
       topnav_paint();
-    } else
+    } else {
+#if SB_REMOTE_PAD
+      extern void mpgc_back(void);
+      mpgc_back();
+#else
       exit_ask();
+#endif
+    }
     return;
   }
   if (nback) {

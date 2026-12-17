@@ -78,6 +78,8 @@ void tvos_remote_prepare(SDL_Window *w) {
   if (!w || !SDL_GetWindowWMInfo(w, &i) || i.subsystem != SDL_SYSWM_UIKIT)
     return;
   UIWindow *win = i.info.uikit.window;
+  extern void mpgc_bind(UIWindow *);
+  mpgc_bind(win);
   if (win.rootViewController.view)
     drop_swipes(win.rootViewController.view);
   drop_swipes(win);

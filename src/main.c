@@ -1127,6 +1127,9 @@ int main(int argc, char **argv) {
       if (app_away() && e.type != SDL_QUIT)
         continue; /* lifecycle return was already reflected by the event watch; do not let queued input start playback */
 #if SB_REMOTE_PAD
+      extern int mpgc_visible(void);
+      if (mpgc_visible() && e.type >= SDL_KEYDOWN && e.type < SDL_DROPFILE)
+        continue;
       if (remote_pad_event(&e))
         continue;
 #endif
@@ -1640,6 +1643,10 @@ int main(int argc, char **argv) {
     text_frame_begin();
     app_tick(dt);
     splash_tick(dt);
+#if SB_REMOTE_PAD
+    extern void mpgc_tick(void);
+    mpgc_tick();
+#endif
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
     {
