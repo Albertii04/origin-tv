@@ -1000,13 +1000,8 @@ static void fillItem(NSDictionary *it, Item *out) {
     }
     NSMutableArray *picks = [NSMutableArray array];
     void (^operators)(void) = ^{
-      for (NSString *brand in @[@"Movistar Plus+", @"DAZN", @"beIN SPORTS"]) {
-        if (self->_genre && ![self->_genre isEqual:brand]) continue;
-        NSMutableArray *line = [NSMutableArray array];
-        for (NSDictionary *ch in self->_operators)
-          if ([ch[@"group"] isEqual:brand]) [line addObject:ch];
-        add(brand, @"tv", line);
-      }
+      for (NSDictionary *row in MPGCOperatorRows(self->_operators, self->_genre))
+        add(row[@"name"], @"tv", row[@"items"]);
     };
     if (sports) {
       if ([sportsRows.firstObject[@"name"] isEqual:@"Ahora en deportes"]) [rows addObject:sportsRows.firstObject];

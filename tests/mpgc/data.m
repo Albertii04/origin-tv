@@ -155,6 +155,23 @@ int main(int argc, char **argv) {
       @"#EXTINF:-1,Bein Sport 1 FR\nacestream://4444444444444444444444444444444444444444\n"
       @"#EXTINF:-1,M+ Vamos\nacestream://5555555555555555555555555555555555555555\n"
       @"#EXTINF:-1,DAZN 1\nhttps://test.invalid/not-a-stream\n";
+    NSArray *stationsByName = @[
+      @{@"key":@"dazn-laliga1", @"group":@"DAZN"},
+      @{@"key":@"hypermotion1", @"group":@"Movistar Plus+"},
+      @{@"key":@"movistar-deportes1", @"group":@"Movistar Plus+"},
+      @{@"key":@"movistar-laliga1", @"group":@"Movistar Plus+"},
+      @{@"key":@"movistar-laliga2", @"group":@"Movistar Plus+"},
+      @{@"key":@"movistar-liga-campeones1", @"group":@"Movistar Plus+"}];
+    NSArray *competitionRows = MPGCOperatorRows(stationsByName, nil);
+    assert(([[competitionRows valueForKey:@"name"] isEqual:@[@"Primera División", @"Champions League",
+      @"Segunda División", @"Otros deportes · Movistar Plus+"]]));
+    assert(([competitionRows[0][@"items"] isEqual:@[stationsByName[3], stationsByName[4], stationsByName[0]]]));
+    assert([competitionRows[1][@"items"] isEqual:@[stationsByName[5]]]);
+    assert([competitionRows[2][@"items"] isEqual:@[stationsByName[1]]]);
+    NSArray *filteredRows = MPGCOperatorRows(stationsByName, @"DAZN");
+    assert(filteredRows.count == 1 && [filteredRows[0][@"items"] isEqual:@[stationsByName[0]]]);
+    assert(!MPGCOperatorRows(stationsByName, @"beIN SPORTS").count);
+
     NSArray *operators = MPGCOperatorChannels(@[ops, ops]);
     assert(operators.count == 4);
     assert([operators[0][@"name"] hasSuffix:@"FR"] && [operators[1][@"name"] hasSuffix:@"TR"]);

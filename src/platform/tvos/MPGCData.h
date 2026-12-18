@@ -23,6 +23,7 @@ NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys);
 NSTimeInterval MPGCFixtureDuration(NSDictionary *game);
 NSArray *MPGCSportsRows(NSArray *events, NSArray *channels, NSArray *schedule, NSDate *now);
 NSArray *MPGCOperatorChannels(NSArray *lists);
+NSArray *MPGCOperatorRows(NSArray *channels, NSString *group);
 
 NSArray *MPGCScoreboard(NSData *data, NSString *sport);
 NSArray *MPGCVerifiedGames(NSArray *schedule, NSArray *scores);

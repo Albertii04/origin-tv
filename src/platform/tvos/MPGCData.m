@@ -727,6 +727,35 @@ NSArray *MPGCOperatorChannels(NSArray *lists) {
   return [out sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]]];
 }
 
+NSArray *MPGCOperatorRows(NSArray *channels, NSString *group) {
+  NSString *first = @"Primera División", *champions = @"Champions League", *second = @"Segunda División";
+  NSMutableOrderedSet *order = [NSMutableOrderedSet orderedSetWithArray:@[first, champions, second]];
+  NSMutableDictionary<NSString *, NSMutableArray *> *buckets = [NSMutableDictionary dictionary];
+  NSMutableArray *daznLiga = [NSMutableArray array];
+  for (NSString *brand in @[@"Movistar Plus+", @"DAZN", @"beIN SPORTS"])
+    [order addObject:[@"Otros deportes · " stringByAppendingString:brand]];
+  for (NSDictionary *ch in channels) {
+    NSString *brand = ch[@"group"] ?: @"Otros", *key = ch[@"key"];
+    if (group.length && ![group isEqual:brand]) continue;
+    NSString *name;
+    if ([key hasPrefix:@"movistar-laliga"]) name = first;
+    else if ([key hasPrefix:@"dazn-laliga"]) name = first;
+    else if ([key hasPrefix:@"movistar-liga-campeones"]) name = champions;
+    else if ([key hasPrefix:@"hypermotion"]) name = second;
+    else name = [@"Otros deportes · " stringByAppendingString:brand];
+    [order addObject:name];
+    if (!buckets[name]) buckets[name] = [NSMutableArray array];
+    if ([key hasPrefix:@"dazn-laliga"]) [daznLiga addObject:ch];
+    else [buckets[name] addObject:ch];
+  }
+  // Keep the main M+ LaLiga channel first, preserving natural numbering per operator.
+  [buckets[first] addObjectsFromArray:daznLiga];
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSString *name in order)
+    if (buckets[name].count) [rows addObject:@{@"name":name, @"items":buckets[name]}];
+  return rows;
+}
+
 NSArray *MPGCAceIDs(NSArray *lists, NSArray *keys) {
   NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
   for (NSDictionary *ch in MPGCOperatorChannels(lists))
