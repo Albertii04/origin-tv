@@ -1,0 +1,2 @@
+#!/bin/bash
+exec xcrun --sdk "$SDK" clang -target "$TRIPLE" -isysroot "$(xcrun --sdk "$SDK" --show-sdk-path)" "$@"

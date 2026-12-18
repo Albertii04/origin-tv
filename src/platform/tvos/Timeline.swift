@@ -1,5 +1,7 @@
 import SwiftUI
 
+@_silgen_name("mp_tv_warp") private func tvWarp() -> Int32
+
 // For the formats that AVKit cannot present. The time comes from the same clock as
 // history and subtitle sync. Scrubbing only asks the engine to seek on confirmation.
 private struct Position: Equatable {
@@ -24,6 +26,19 @@ private struct Timeline: View {
                     Text("EN DIRECTO").font(.headline)
                 } icon: {
                     Image(systemName: "circle.fill").foregroundStyle(.red).font(.caption)
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let status = tvWarp()
+                    let active = status == 1
+                    Label {
+                        Text("VPN").bold().strikethrough(!active)
+                    } icon: {
+                        Image(systemName: active ? "shield.fill" : "shield.slash")
+                    }
+                    .foregroundStyle(active ? Color.mint : Color.orange)
+                    .accessibilityLabel(active ? "WARP activo" : "Conexión sin WARP")
+                    .opacity(status < 0 ? 0 : 1)
+                    .accessibilityHidden(status < 0)
                 }
                 Spacer()
             } else {

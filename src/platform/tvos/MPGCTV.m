@@ -264,6 +264,28 @@ static void signalResult(id key, NSString *result) {
 static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^automatic)(void));
 
 #if MPGC_OUTPACE
+static BOOL askWarp(BOOL change, void (^resume)(void)) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if (!change && [defaults objectForKey:@"mpgc.warp"]) return NO;
+  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"WARP para Ace Stream"
+      message:@"Solo para los pares y trackers de Outpace. Cloudflare recibe tu IP y una clave pública. Si falla WARP, se conecta directamente y los pares pueden ver tu IP. Condiciones en cloudflare.com/public-resolver-mobile-terms/"
+      preferredStyle:UIAlertControllerStyleAlert];
+  for (NSNumber *use in @[@YES, @NO]) {
+    [alert addAction:[UIAlertAction actionWithTitle:use.boolValue ? @"Aceptar condiciones y usar WARP" : @"Conectar directamente"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [defaults setBool:use.boolValue forKey:@"mpgc.warp"];
+        [alert dismissViewControllerAnimated:YES completion:^{
+          if (onGuide() && !app_away()) resume();
+        }];
+      }]];
+  }
+  [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+  [mp_presenter() presentViewController:alert animated:YES completion:nil];
+  return YES;
+}
+#endif
+
+#if MPGC_OUTPACE
 extern void *mpgc_ace_start(const char *, const char *);
 extern int mpgc_ace_status(void *);
 extern void mpgc_ace_stop(void *);
@@ -351,11 +373,12 @@ static void showAceProgress(NSString *text) {
 }
 
 static void startFixture(NSDictionary *game) {
+  if (askWarp(NO, ^{ startFixture(game); })) return;
   stopAce();
   aceAuto = YES;
   aceTitle = game[@"name"];
   NSUInteger rev = aceRevision;
-  showAceProgress(@"Consultando los canales de España…\nLa reproducción P2P comparte tu IP con otros pares.");
+  showAceProgress(@"Consultando los canales de España…\nEn conexión directa los pares pueden ver tu IP.");
   BOOL cup = [game[@"fixture"] isEqual:@"Champions"];
   BOOL copa = [game[@"fixture"] isEqual:@"Copa del Rey"];
   NSString *url = [@"https://www.futbolenlatv.es/competicion/" stringByAppendingString:copa ? @"copa-del-rey" : cup ? @"liga-campeones" : @"la-liga"];
@@ -491,6 +514,7 @@ static void raceAce(void) {
 
 
 static void startAce(NSString *input) {
+  if (askWarp(NO, ^{ startAce(input); })) return;
   NSString *cid = [input.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if ([cid hasPrefix:@"acestream://"])
     cid = [cid substringFromIndex:12];
@@ -601,6 +625,15 @@ static void tickAce(void) {
 }
 #endif
 
+
+int32_t mp_tv_warp(void) {
+#if MPGC_OUTPACE
+  extern int mp_warp_active(void);
+  return acePlaying && aceHandle ? mp_warp_active() : -1;
+#else
+  return -1;
+#endif
+}
 
 @interface MPCatalog : NSObject {
 @public
@@ -1183,6 +1216,10 @@ static void fillItem(NSDictionary *it, Item *out) {
   [self tune:entry airing:[listing[@"same"] boolValue]];
 }
 - (void)tune:(NSDictionary *)entry airing:(BOOL)airing {
+#if MPGC_OUTPACE
+  if (([entry[@"tune"][@"aceIDs"] count] || [entry[@"aceIDs"] count]) &&
+      askWarp(NO, ^{ [self tune:entry airing:airing]; })) return;
+#endif
   if (entry[@"manual"]) {
     NSDictionary *target = entry[@"tune"] ?: entry;
     if ([entry[@"broadcastID"] length])
@@ -1201,7 +1238,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     aceAuto = YES;
     aceTitle = entry[@"name"];
     queueMatch(entry, entry[@"tune"][@"aceIDs"]);
-    showAceProgress([NSString stringWithFormat:@"%@ · Buscando la señal del partido…\nLa reproducción P2P comparte tu IP con otros pares.",entry[@"station"]]);
+    showAceProgress([NSString stringWithFormat:@"%@ · Buscando la señal del partido…\nEn conexión directa los pares pueden ver tu IP.",entry[@"station"]]);
     return;
   }
   if ([entry[@"aceIDs"] count]) {
@@ -1210,7 +1247,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     aceInternational = [entry[@"group"] isEqual:@"beIN SPORTS"];
     aceTitle = entry[@"name"];
     aceQueue = [recovery() automaticQueue:entry[@"aceIDs"] now:app_now()];
-    showAceProgress(@"Buscando señal del canal…\nLa reproducción P2P comparte tu IP con otros pares.");
+    showAceProgress(@"Buscando señal del canal…\nEn conexión directa los pares pueden ver tu IP.");
     return;
   }
 #endif
@@ -1399,6 +1436,9 @@ void mpgc_release_tile(int menu) {
 
 static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^automatic)(void)) {
   BOOL p2p = [channel[@"aceIDs"] count] > 0;
+#if MPGC_OUTPACE
+  if (p2p && askWarp(NO, ^{ chooseSignal(channel, game, automatic); })) return;
+#endif
   NSArray *choices = p2p ? channel[@"aceIDs"] : channel[@"sources"];
   NSMutableArray *titles = [NSMutableArray arrayWithObject:@"Automática"];
   for (NSUInteger i = 0; i < choices.count; i++) {
@@ -1408,15 +1448,25 @@ static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^autom
     [titles addObject:[NSString stringWithFormat:@"Señal %lu  ·  %@  ·  %@", (unsigned long)i+1,
                        quality ?: @"P2P", result]];
   }
+#if MPGC_OUTPACE
+  if (p2p) [titles addObject:[NSUserDefaults.standardUserDefaults boolForKey:@"mpgc.warp"] ?
+      @"Conexión · Preferir WARP" : @"Conexión · Directa"];
+#endif
   [titles addObject:@"Cancelar"];
   MPSheetController *panel = [MPSheetController new];
   panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
   panel.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
   __weak MPSheetController *weakPanel = panel;
   [panel display:game[@"name"] ?: channel[@"name"]
-        subtitle:p2p ? @"Calidad anunciada y último intento. P2P comparte tu IP con otros pares." : @"Elige una señal del canal"
+        subtitle:p2p ? @"Calidad anunciada y último intento. Sin WARP los pares pueden ver tu IP." : @"Elige una señal del canal"
          choices:titles menu:YES initial:0 choose:^(int32_t i) {
     [weakPanel dismissViewControllerAnimated:YES completion:^{
+#if MPGC_OUTPACE
+      if (p2p && onGuide() && !app_away() && i == (int)choices.count+1) {
+        askWarp(YES, ^{ chooseSignal(channel, game, automatic); });
+        return;
+      }
+#endif
       if (!onGuide() || app_away() || i < 0 || i > (int)choices.count) return;
       if (!i) { automatic(); return; }
       if (!p2p) {

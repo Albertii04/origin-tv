@@ -449,6 +449,7 @@ struct Watch: View {
   @StateObject private var engine = Session()
   @State private var controls = true
   @State private var retry = 0
+  @State private var askWarp = false
   var body: some View {
     ZStack {
       Color.black.ignoresSafeArea()
@@ -463,6 +464,19 @@ struct Watch: View {
               Text("EN DIRECTO").font(.caption.bold())
             } icon: { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.red) }
               .padding(.horizontal, 12).padding(.vertical, 7).background(.ultraThinMaterial, in: Capsule())
+            if controls && !request.channels.isEmpty {
+              TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let active = mp_warp_active() == 1
+                    Label {
+                        Text("VPN").bold().strikethrough(!active)
+                    } icon: {
+                        Image(systemName: active ? "shield.fill" : "shield.slash")
+                    }
+                    .foregroundStyle(active ? Color.mint : Color.orange)
+                    .accessibilityLabel(active ? "WARP activo" : "Conexión sin WARP")
+                }
+              .font(.caption).padding(8).background(.ultraThinMaterial, in: Capsule())
+            }
             Spacer()
           }.padding(.leading, 16).padding(.top, 62)
           Spacer()
@@ -582,7 +596,26 @@ struct Watch: View {
             .padding(10)
         }.accessibilityLabel("Cerrar")
       }
-    }.tint(.white).task(id: retry) { await engine.play(request, library: library, lang: language) }
+    }.tint(.white).task(id: retry) {
+      if !request.channels.isEmpty && UserDefaults.standard.object(forKey: "mpgc.warp") == nil {
+        askWarp = true
+        return
+      }
+      await engine.play(request, library: library, lang: language)
+    }
+      .alert("WARP para Ace Stream", isPresented: $askWarp) {
+        Button("Aceptar condiciones y usar WARP") {
+          UserDefaults.standard.set(true, forKey: "mpgc.warp")
+          retry += 1
+        }
+        Button("Conectar directamente") {
+          UserDefaults.standard.set(false, forKey: "mpgc.warp")
+          retry += 1
+        }
+        Button("Cancelar", role: .cancel) { dismiss() }
+      } message: {
+        Text("Solo para los pares y trackers de Outpace. Cloudflare recibe tu IP y una clave pública. Si falla WARP, se conecta directamente y los pares pueden ver tu IP. Condiciones en cloudflare.com/public-resolver-mobile-terms/")
+      }
       .onDisappear {
         engine.close()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

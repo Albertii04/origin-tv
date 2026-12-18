@@ -19,7 +19,7 @@ fi
 # Refresh existing libraries when the Apple adapter or its embedded logging policy changes.
 outpace_stale() {
   local lib="$1/libace_engine.a" src
-  for src in tools/apple/outpace/{build.sh,mpgc.rs,apple-logs.patch}; do
+  for src in tools/apple/outpace/{build.sh,mpgc.rs,apple-logs.patch,warp.patch} tools/apple/warp/{*.go,*.m,go.*,cc,build.sh,warp/*.go}; do
     if [[ ! -s "$lib" || "$src" -nt "$lib" ]]; then return 0; fi
   done
   return 1

@@ -15,6 +15,36 @@ use tokio::{
     time::timeout,
 };
 
+// Shared by concurrent signal probes. Registration and trace run off the UI thread.
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+struct Route;
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+impl Route {
+    fn enter() -> Self {
+        unsafe extern "C" {
+            fn mp_warp_begin(url: *mut u8, len: i32);
+        }
+        let mut buf = [0u8; 160];
+        unsafe { mp_warp_begin(buf.as_mut_ptr(), buf.len() as i32) };
+        if buf[0] != 0 {
+            static INSTALL: std::sync::Once = std::sync::Once::new();
+            INSTALL.call_once(|| {
+                let url = std::ffi::CStr::from_bytes_until_nul(&buf).unwrap().to_str().unwrap();
+                let settings = ace_swarm::proxy::ProxySettings::from_values(Some(url), Some("on")).unwrap();
+                ace_swarm::proxy::install(&settings);
+            });
+        }
+        Self
+    }
+}
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+impl Drop for Route {
+    fn drop(&mut self) {
+        unsafe extern "C" { fn mp_warp_end(); }
+        unsafe { mp_warp_end() }
+    }
+}
+
 pub struct Session {
     status: Arc<AtomicI32>,
     cancel: oneshot::Sender<()>,
@@ -235,6 +265,8 @@ pub unsafe extern "C" fn mpgc_ace_start(id: *const u8, key: *const u8) -> *mut S
         .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(any(target_os = "ios", target_os = "tvos"))]
+                let _route = Route::enter();
                 if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()

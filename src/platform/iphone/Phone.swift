@@ -540,6 +540,12 @@ struct Account: View {
         }
         if !library.message.isEmpty { Text(library.message) }
       }
+      Section("Ace Stream") {
+        Button("Elegir conexión en el próximo directo") {
+          UserDefaults.standard.removeObject(forKey: "mpgc.warp")
+        }
+        Link("Condiciones de WARP", destination: URL(string: "https://www.cloudflare.com/public-resolver-mobile-terms/")!)
+      }
       Section("Reproducción") {
         Picker("Idioma preferido", selection: $language) {
           Text("Castellano").tag("es")

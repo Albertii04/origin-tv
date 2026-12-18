@@ -13,7 +13,7 @@ git init -q
 git fetch --depth 1 https://github.com/outpace-stream/outpace-engine "$revision"
 git checkout -q --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
-git apply "$here/apple-logs.patch"
+git apply "$here/apple-logs.patch" "$here/warp.patch"
 cp "$here/mpgc.rs" crates/ace-engine/src/
 echo 'mod mpgc;' >> crates/ace-engine/src/lib.rs
 # Rust 1.93 ships this API behind a gate. tvOS also needs std built from rust-src.
@@ -33,3 +33,4 @@ RUSTC_BOOTSTRAP=1 cargo +"${RUST_TOOLCHAIN:-1.93.0}" rustc -j4 --release --locke
   --target "$target" -Zbuild-std=std,panic_unwind -p ace-engine --lib --crate-type staticlib
 cp "$CARGO_TARGET_DIR/$target/release/libace_engine.a" "$dest/"
 cp LICENSE "$dest/Outpace-LICENSE"
+bash "$here/../warp/build.sh" "${MPGC_APPLE_PLATFORM:-tvos}" "$dest"

@@ -1,0 +1,12 @@
+diff --git a/crates/ace-swarm/src/proxy.rs b/crates/ace-swarm/src/proxy.rs
+--- a/crates/ace-swarm/src/proxy.rs
++++ b/crates/ace-swarm/src/proxy.rs
+@@ -454,3 +454,8 @@
+ fn active_installed() -> Option<&'static Installed> {
++    #[cfg(any(target_os = "ios", target_os = "tvos"))]
++    {
++        unsafe extern "C" { fn mp_warp_active() -> i32; }
++        if unsafe { mp_warp_active() } == 0 { return None; }
++    }
+     installed().filter(|i| i.mode == ProxyMode::On || i.engaged.load(Ordering::Acquire))
+ }
