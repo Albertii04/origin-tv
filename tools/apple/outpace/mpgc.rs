@@ -153,6 +153,21 @@ async fn serve(cid: String, token: String, status: Arc<AtomicI32>) -> Option<()>
                 break;
             }
         }
+        // A swarm can keep serving a cached prefix long after the broadcast stops.
+        // Wait for the live edge to move, without consuming the player's first frame.
+        let edge = || src.stats().livepos.and_then(|p| p.head.or(p.last));
+        if let Some(initial) = edge() {
+            for _ in 0..48 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if edge().is_some_and(|head| head > initial) {
+                    break;
+                }
+            }
+            if edge() == Some(initial) {
+                status.store(-2, Ordering::Release);
+                return None;
+            }
+        }
         Some((src, first))
     })
     .await
@@ -223,7 +238,10 @@ pub unsafe extern "C" fn mpgc_ace_start(id: *const u8, key: *const u8) -> *mut S
                     rt.shutdown_timeout(Duration::from_secs(1));
                 }
             }));
-            state.store(-1, Ordering::Release);
+            // Preserve the more specific stalled-broadcast result for the UI.
+            if state.load(Ordering::Acquire) != -2 {
+                state.store(-1, Ordering::Release);
+            }
         })
         .is_err()
     {

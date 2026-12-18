@@ -367,7 +367,7 @@ static __weak UIAlertController *aceProgress;
 static NSMutableArray<NSString *> *aceQueue;
 static NSString *aceTitle;
 static NSUInteger aceRevision;
-static BOOL aceAuto, aceRetry, aceInternational, aceDelayed;
+static BOOL aceAuto, aceRetry, aceInternational, aceDelayed, aceFrozen;
 static NSString *runningID;
 static NSArray *numberedIDs;
 static void recordAce(NSString *cid, NSString *result) {
@@ -423,7 +423,7 @@ static void stopAce(void) {
   aceHandle = NULL;
   aceInternational = acePlaying = aceAuto = aceRetry = NO;
   aceKey = aceTitle = aceFixture = nil;
-  aceDelayed = NO;
+  aceDelayed = aceFrozen = NO;
   runningID = nil;
   numberedIDs = nil;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
@@ -510,6 +510,7 @@ static void raceAce(void) {
   double now = app_now();
   for (int i = 0; i < ACE_SLOTS; ++i) {
     int status = pendingAce[i] ? mpgc_ace_status(pendingAce[i]) : -1;
+    if (status == -2) aceFrozen = YES;
     BOOL delayed = aceFixture && status > 0 && (status & (1 << 24));
     if (delayed) {
       aceDelayed = YES;
@@ -519,7 +520,7 @@ static void raceAce(void) {
     if (aceInternational && status > 0 && !language) language = 1;
     if (pendingAce[i] && (status < 0 || (status > 0 && !language) ||
         (!status && now - pendingSince[i] > 52))) {
-      recordAce(pendingID[i], delayed ? @"Atrasada" : status < 0 ? @"Sin conexión" :
+      recordAce(pendingID[i], delayed ? @"Atrasada" : status == -2 ? @"Sin avance" : status < 0 ? @"Sin conexión" :
                 status > 0 ? @"Otro idioma" : @"Tiempo agotado");
       mpgc_ace_stop(pendingAce[i]);
       pendingAce[i] = NULL;
@@ -545,6 +546,7 @@ static void raceAce(void) {
     if (aceRetry)
       player_close();
     const char *why = aceDelayed ? "Se descartó una señal atrasada y no hay otra compatible." :
+                      aceFrozen ? "La emisión no avanza y no hay otra señal disponible." :
                       (aceFixture && !lastSource) ? "No quedan alternativas. Pulsa de nuevo para reiniciar." :
                       "Ninguna señal ha entregado vídeo y audio compatibles. Prueba más tarde.";
     stopAce();
@@ -660,7 +662,7 @@ static void tickAce(void) {
   int port = status < 0 ? -1 : status & 0xffff;
   if (port < 0) {
     stopAce();
-    toast("No se encontró una señal disponible para ese ID.", 4500, NULL);
+    toast(status == -2 ? "La señal tiene vídeo, pero la emisión no avanza." : "No se encontró una señal disponible para ese ID.", 4500, NULL);
   } else if (port > 0) {
     [aceProgress dismissViewControllerAnimated:NO completion:nil];
     aceProgress = nil;
