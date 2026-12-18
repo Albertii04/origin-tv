@@ -23,7 +23,7 @@
 		<string>@PLATFORM@</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>4.23.0</string>
+	<string>4.24.0</string>
     <key>MPGCShelfScheme</key><string>@SCHEME@</string>
     <key>CFBundleURLTypes</key>
     <array><dict>

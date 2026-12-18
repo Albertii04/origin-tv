@@ -32,3 +32,11 @@ NSArray *MPGCStationGuide(NSData *data, NSString *kind);
 NSArray *MPGCExtraGames(NSArray *listings, NSArray *scores, NSArray *known, NSArray *stations);
 NSString *MPGCListingURL(NSDictionary *game);
 NSDictionary *MPGCListing(NSDictionary *game, NSData *data, NSDate *now);
+
+// Session-local ordering. Identifiers and outcomes never leave memory.
+@interface MPGCLiveRecovery : NSObject
+- (NSMutableArray *)automaticQueue:(NSArray *)ids now:(double)now;
+- (void)record:(NSString *)cid playing:(BOOL)playing now:(double)now;
+- (BOOL)retry:(NSString *)cid afterPlayback:(double)seconds queue:(NSMutableArray *)queue;
+- (void)reset;
+@end

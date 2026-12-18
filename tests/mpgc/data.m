@@ -2,6 +2,25 @@
 #include <assert.h>
 int main(int argc, char **argv) {
   @autoreleasepool {
+    MPGCLiveRecovery *recovery = [MPGCLiveRecovery new];
+    NSArray *original = @[@"frozen", @"unknown", @"playing", @"other"];
+    [recovery record:@"playing" playing:YES now:10];
+    [recovery record:@"frozen" playing:NO now:11];
+    NSMutableArray *order = [recovery automaticQueue:original now:12];
+    assert(([order isEqual:@[@"playing", @"unknown", @"other", @"frozen"]]));
+    assert([original.firstObject isEqual:@"frozen"]);
+    [order removeObjectAtIndex:0];
+    assert(![recovery retry:@"playing" afterPlayback:19 queue:order]);
+    assert([recovery retry:@"playing" afterPlayback:20 queue:order]);
+    assert(([order isEqual:@[@"playing", @"unknown", @"other", @"frozen"]]));
+    [order removeObjectAtIndex:0];
+    assert(![recovery retry:@"playing" afterPlayback:60 queue:order]);
+    assert(order.count == 3);
+    [recovery reset];
+    assert(![recovery retry:@"manual" afterPlayback:90 queue:order]);
+    assert(([[recovery automaticQueue:original now:191] isEqual:@[@"playing", @"frozen", @"unknown", @"other"]]));
+    assert([[recovery automaticQueue:original now:920] isEqual:original]);
+    assert([recovery retry:@"playing" afterPlayback:40 queue:order]);
     NSArray *c = [MPGCGuide
         channelsFromM3U:
             @"#EXTM3U\n#EXTINF:-1 tvg-id=\"1\" group-title=\"Deportivos\",Uno\nhttps://test.invalid/a.m3u8\n#EXTINF:-1 "

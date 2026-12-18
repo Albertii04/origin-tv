@@ -1021,3 +1021,44 @@ NSDictionary *MPGCListing(NSDictionary *game, NSData *data, NSDate *now) {
            @"conflict":@(!matches && !placeholder && [game[@"start"] compare:now] != NSOrderedDescending &&
                          [airing containsString:@" - "] && [airing rangeOfString:@"previa" options:NSCaseInsensitiveSearch].location == NSNotFound)};
 }
+
+@implementation MPGCLiveRecovery {
+  NSCache *_history;
+  NSMutableSet *_retried;
+}
+- (instancetype)init {
+  if ((self = [super init])) {
+    _history = [NSCache new];
+    _history.countLimit = 256;
+  }
+  return self;
+}
+- (void)reset { _retried = nil; }
+- (void)record:(NSString *)cid playing:(BOOL)playing now:(double)now {
+  if (cid) [_history setObject:@[@(playing), @(now)] forKey:cid];
+}
+- (NSMutableArray *)automaticQueue:(NSArray *)ids now:(double)now {
+  _retried = [NSMutableSet set];
+  NSMutableArray *good = [NSMutableArray array], *unknown = [NSMutableArray array], *poor = [NSMutableArray array];
+  for (NSString *cid in ids) {
+    NSArray *state = [_history objectForKey:cid];
+    BOOL playing = [state.firstObject boolValue];
+    double age = now - [state.lastObject doubleValue];
+    if (!state || age < 0 || age >= (playing ? 900 : 180))
+      [unknown addObject:cid];
+    else
+      [(playing ? good : poor) addObject:cid];
+  }
+  [good addObjectsFromArray:unknown];
+  [good addObjectsFromArray:poor];
+  return good;
+}
+- (BOOL)retry:(NSString *)cid afterPlayback:(double)seconds queue:(NSMutableArray *)queue {
+  // Manual playback never creates a retry set. Other candidates race in parallel.
+  if (!_retried || !cid || !queue || seconds < 20 || [_retried containsObject:cid]) return NO;
+  [_retried addObject:cid];
+  [queue removeObject:cid];
+  [queue insertObject:cid atIndex:0];
+  return YES;
+}
+@end

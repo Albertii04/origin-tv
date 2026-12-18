@@ -369,6 +369,12 @@ static NSString *aceTitle;
 static NSUInteger aceRevision;
 static BOOL aceAuto, aceRetry, aceInternational, aceDelayed, aceFrozen;
 static NSString *runningID;
+static double acePlayed;
+static MPGCLiveRecovery *recovery(void) {
+  static MPGCLiveRecovery *policy;
+  if (!policy) policy = [MPGCLiveRecovery new];
+  return policy;
+}
 static NSArray *numberedIDs;
 static void recordAce(NSString *cid, NSString *result) {
   if (!cid) return;
@@ -386,7 +392,7 @@ static NSString *fixtureKey(NSDictionary *game) {
 static void queueMatch(NSDictionary *game, NSArray *ids) {
   aceFixture = fixtureKey(game);
   numberedIDs = [ids copy];
-  aceQueue = [ids mutableCopy];
+  aceQueue = [recovery() automaticQueue:ids now:app_now()];
   if ([aceFixture isEqual:lastFixture] && app_now() - lastSelected < 4 * 3600)
     [aceQueue removeObjectsInArray:skippedSources.allObjects ?: @[]];
   else
@@ -425,6 +431,7 @@ static void stopAce(void) {
   aceKey = aceTitle = aceFixture = nil;
   aceDelayed = aceFrozen = NO;
   runningID = nil;
+  [recovery() reset];
   numberedIDs = nil;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
   aceProgress = nil;
@@ -522,6 +529,7 @@ static void raceAce(void) {
         (!status && now - pendingSince[i] > 52))) {
       recordAce(pendingID[i], delayed ? @"Atrasada" : status == -2 ? @"Sin avance" : status < 0 ? @"Sin conexión" :
                 status > 0 ? @"Otro idioma" : @"Tiempo agotado");
+      if (!delayed && status <= 0) [recovery() record:pendingID[i] playing:NO now:now];
       mpgc_ace_stop(pendingAce[i]);
       pendingAce[i] = NULL;
       status = -1;
@@ -559,8 +567,7 @@ static void raceAce(void) {
     aceGrace = now + 3;
   if (top < 2 && active > 1 && now < aceGrace)
     return;
-  // Retry interrupted probes before moving on to the untested tail. A selected
-  // ID is never put back, so a failed channel cannot loop indefinitely.
+  // Preserve the untested tail. Only sustained playback earns a bounded retry.
   NSMutableArray *rest = [NSMutableArray array];
   for (int i = 0; i < ACE_SLOTS; ++i)
     if (i != best && pendingAce[i] && pendingID[i])
@@ -635,7 +642,16 @@ static void tickAce(void) {
     if (!aceAuto)
       return;
     double clock = video_reported_time();
-    if (video_pause_intent() || player_paused() || clock > aceLastTime + .1) {
+    BOOL paused = video_pause_intent() || player_paused();
+    if (paused || clock > aceLastTime + .1) {
+      // Ignore initial MPEG timestamps, seeks and paused time.
+      if (!paused && aceLastTime >= 0 && acePlayed < 20) {
+        acePlayed += MIN(clock - aceLastTime, MIN(1.0, MAX(0.0, app_now() - aceMovedAt)));
+        if (acePlayed >= 20) {
+          [recovery() record:runningID playing:YES now:app_now()];
+          recordAce(runningID, @"Reprodujo vídeo");
+        }
+      }
       aceLastTime = clock;
       aceMovedAt = app_now();
       return;
@@ -643,6 +659,8 @@ static void tickAce(void) {
     if (app_now() - aceMovedAt < (aceLastTime > 0 ? 10 : 20))
       return;
     recordAce(runningID, @"Se cortó");
+    [recovery() record:runningID playing:NO now:app_now()];
+    BOOL reconnect = [recovery() retry:runningID afterPlayback:acePlayed queue:aceQueue];
     if (!aceQueue.count) {
       player_close();
       stopAce();
@@ -652,7 +670,8 @@ static void tickAce(void) {
     mpgc_ace_stop(aceHandle);
     aceHandle = NULL;
     aceRetry = YES;
-    toast("Se ha interrumpido la señal. Buscando otra emisión…", 4000, NULL);
+    toast(reconnect ? "Se ha interrumpido la señal. Reconectando…" :
+          "Se ha interrumpido la señal. Buscando otra emisión…", 4000, NULL);
   }
   if (!aceHandle && aceQueue)
     raceAce();
@@ -670,6 +689,7 @@ static void tickAce(void) {
     snprintf(stream.url, sizeof stream.url, "http://127.0.0.1:%d/%s.ts", port, aceKey.UTF8String);
     snprintf(stream.title, sizeof stream.title, "%s", aceTitle.UTF8String);
     snprintf(stream.name, sizeof stream.name, "Outpace");
+    acePlayed = 0;
     aceLastTime = -1;
     aceMovedAt = app_now();
     aceRetry = NO;
@@ -1292,7 +1312,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     aceInternational = [entry[@"group"] isEqual:@"beIN SPORTS"];
     aceTitle = entry[@"name"];
     numberedIDs = entry[@"aceIDs"];
-    aceQueue = [numberedIDs mutableCopy];
+    aceQueue = [recovery() automaticQueue:numberedIDs now:app_now()];
     showAceProgress(@"Buscando señal del canal…\nLa reproducción P2P comparte tu IP con otros pares.");
     return;
   }
