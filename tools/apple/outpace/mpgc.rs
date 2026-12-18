@@ -20,12 +20,15 @@ use tokio::{
 struct Route;
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 impl Route {
-    fn enter() -> Self {
+    fn enter(direct: bool) -> Option<Self> {
         unsafe extern "C" {
-            fn mp_warp_begin(url: *mut u8, len: i32);
+            fn mp_warp_begin(url: *mut u8, len: i32, direct: i32) -> i32;
         }
         let mut buf = [0u8; 160];
-        unsafe { mp_warp_begin(buf.as_mut_ptr(), buf.len() as i32) };
+        if unsafe { mp_warp_begin(buf.as_mut_ptr(), buf.len() as i32, direct as i32) } == 0 {
+            return None;
+        }
+        let guard = Self;
         if buf[0] != 0 {
             static INSTALL: std::sync::Once = std::sync::Once::new();
             INSTALL.call_once(|| {
@@ -34,7 +37,10 @@ impl Route {
                 ace_swarm::proxy::install(&settings);
             });
         }
-        Self
+        if !direct && ace_swarm::proxy::active().is_none() {
+            return None;
+        }
+        Some(guard)
     }
 }
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -249,7 +255,7 @@ async fn serve(cid: String, token: String, status: Arc<AtomicI32>) -> Option<()>
 
 // The caller owns the handle and serializes start/status/stop on the main queue.
 #[no_mangle]
-pub unsafe extern "C" fn mpgc_ace_start(id: *const u8, key: *const u8) -> *mut Session {
+pub unsafe extern "C" fn mpgc_ace_start(id: *const u8, key: *const u8, direct_once: i32) -> *mut Session {
     let cid = std::slice::from_raw_parts(id, 40);
     let token = std::slice::from_raw_parts(key, 32);
     if !cid.iter().chain(token).all(u8::is_ascii_hexdigit) {
@@ -266,19 +272,43 @@ pub unsafe extern "C" fn mpgc_ace_start(id: *const u8, key: *const u8) -> *mut S
         .spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(any(target_os = "ios", target_os = "tvos"))]
-                let _route = Route::enter();
+                let Some(_route) = Route::enter(direct_once == 1) else {
+                    state.store(-3, Ordering::Release);
+                    return;
+                };
                 if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                 {
                     rt.block_on(async {
-                    tokio::select! { _ = stop => {}, _ = serve(cid, token, state.clone()) => {} }
-                });
+                        let lost = async {
+                            #[cfg(any(target_os = "ios", target_os = "tvos"))]
+                            if direct_once != 1 {
+                                unsafe extern "C" { fn mp_warp_active() -> i32; }
+                                while unsafe { mp_warp_active() } != 0 {
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
+                                }
+                                return;
+                            }
+                            std::future::pending::<()>().await;
+                        };
+                        tokio::select! {
+                            biased;
+                            _ = stop => {},
+                            _ = lost => state.store(-3, Ordering::Release),
+                            _ = serve(cid, token, state.clone()) => {}
+                        }
+                    });
+                    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+                    if direct_once != 1 {
+                        unsafe extern "C" { fn mp_warp_active() -> i32; }
+                        if unsafe { mp_warp_active() } == 0 { state.store(-3, Ordering::Release); }
+                    }
                     rt.shutdown_timeout(Duration::from_secs(1));
                 }
             }));
             // Preserve the more specific stalled-broadcast result for the UI.
-            if state.load(Ordering::Acquire) != -2 {
+            if state.load(Ordering::Acquire) > -2 {
                 state.store(-1, Ordering::Release);
             }
         })

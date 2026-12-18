@@ -541,9 +541,7 @@ struct Account: View {
         if !library.message.isEmpty { Text(library.message) }
       }
       Section("Ace Stream") {
-        Button("Elegir conexión en el próximo directo") {
-          UserDefaults.standard.removeObject(forKey: "mpgc.warp")
-        }
+        Text("WARP se conecta al abrir cada directo P2P. Si falla, la reproducción se detiene hasta que decidas si continuar sin VPN.")
         Link("Condiciones de WARP", destination: URL(string: "https://www.cloudflare.com/public-resolver-mobile-terms/")!)
       }
       Section("Reproducción") {

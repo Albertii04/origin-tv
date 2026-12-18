@@ -9,6 +9,7 @@ import "C"
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"net"
@@ -31,6 +32,7 @@ type route struct {
 var current atomic.Pointer[route]
 var lock sync.Mutex
 var users int
+var direct atomic.Bool
 var url string
 var cooldown time.Time
 var account *warp.Account
@@ -75,7 +77,7 @@ func open(ctx context.Context) *warp.Tunnel {
 			return t
 		}
 	}
-	cooldown = time.Now().Add(30 * time.Second)
+	cooldown = time.Now().Add(1 * time.Second)
 	return nil
 }
 
@@ -104,16 +106,58 @@ func (r *route) monitor() {
 	}
 }
 
-//export mp_warp_begin
-func mp_warp_begin(out *C.char, size C.int) {
+// A closed tunnel must leave Outpace in proxy mode, never in direct mode.
+// Only a fresh group of handles with explicit one-view consent can go direct.
+//
+//export mp_direct_allowed
+func mp_direct_allowed() C.int {
+	if direct.Load() {
+		return 1
+	}
+	return 0
+}
+
+//export mp_warp_lookup
+func mp_warp_lookup(host *C.char, length C.int) C.uint {
+	r := current.Load()
+	if r == nil || length < 1 || length > 255 {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+	defer cancel()
+	ips, err := r.tunnel.Net().LookupContextHost(ctx, C.GoStringN(host, length))
+	if err == nil {
+		for _, ip := range ips {
+			if v := net.ParseIP(ip).To4(); v != nil {
+				return C.uint(binary.BigEndian.Uint32(v))
+			}
+		}
+	}
+	return 0
+}
+
+func begin(once bool, dst []byte) bool {
+	deadline := time.Now().Add(3 * time.Second)
 	lock.Lock()
 	defer lock.Unlock()
-	users++
-	if users == 1 {
+	for users > 0 && direct.Load() != once {
+		if time.Now().After(deadline) {
+			return false
+		}
+		lock.Unlock()
+		time.Sleep(25 * time.Millisecond)
+		lock.Lock()
+	}
+	if once {
+		direct.Store(true)
+		users++
+		return true
+	}
+	if users == 0 {
 		if url == "" {
 			ln, err := net.Listen("tcp4", "127.0.0.1:0")
 			if err != nil {
-				return
+				return false
 			}
 			var secret [24]byte
 			rand.Read(secret[:])
@@ -121,23 +165,34 @@ func mp_warp_begin(out *C.char, size C.int) {
 			url = "socks5://mpgc:" + pass + "@" + ln.Addr().String()
 			go accept(ln, pass)
 		}
-		if len(url)+1 > int(size) {
-			return
+		if len(url)+1 > len(dst) {
+			return false
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
 		t := open(ctx)
 		cancel()
 		if t == nil {
-			return
+			return false
 		}
 		life, stop := context.WithCancel(context.Background())
 		r := &route{life, stop, t, t.Close}
 		current.Store(r)
 		go r.monitor()
 	}
-	if current.Load() != nil && len(url)+1 <= int(size) {
-		copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), url+"\x00")
+	if current.Load() == nil || len(url)+1 > len(dst) {
+		return false
 	}
+	copy(dst, url+"\x00")
+	users++
+	return true
+}
+
+//export mp_warp_begin
+func mp_warp_begin(out *C.char, size C.int, once C.int) C.int {
+	if begin(once == 1, unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size))) {
+		return 1
+	}
+	return 0
 }
 
 //export mp_warp_end
@@ -146,6 +201,7 @@ func mp_warp_end() {
 	defer lock.Unlock()
 	users--
 	if users == 0 {
+		direct.Store(false)
 		if r := current.Load(); r != nil {
 			r.close()
 		}

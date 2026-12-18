@@ -8,7 +8,8 @@ static NSDictionary *query(void) {
 }
 int warp_read(void *buf, int capacity) {
     @autoreleasepool {
-        if (![NSUserDefaults.standardUserDefaults boolForKey:@"mpgc.warp"]) return -1;
+        if (![NSUserDefaults.standardUserDefaults boolForKey:@"mpgc.warp.accepted"] &&
+            ![NSUserDefaults.standardUserDefaults boolForKey:@"mpgc.warp"]) return -1;
         NSMutableDictionary *q = [NSMutableDictionary dictionaryWithDictionary:query()];
         q[(__bridge id)kSecReturnData] = @YES;
         CFTypeRef data = NULL;

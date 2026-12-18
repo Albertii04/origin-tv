@@ -264,21 +264,19 @@ static void signalResult(id key, NSString *result) {
 static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^automatic)(void));
 
 #if MPGC_OUTPACE
-static BOOL askWarp(BOOL change, void (^resume)(void)) {
+static BOOL askWarp(void (^resume)(void)) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-  if (!change && [defaults objectForKey:@"mpgc.warp"]) return NO;
-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"WARP para Ace Stream"
-      message:@"Solo para los pares y trackers de Outpace. Cloudflare recibe tu IP y una clave pública. Si falla WARP, se conecta directamente y los pares pueden ver tu IP. Condiciones en cloudflare.com/public-resolver-mobile-terms/"
+  if ([defaults boolForKey:@"mpgc.warp"] || [defaults boolForKey:@"mpgc.warp.accepted"]) return NO;
+  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Activar WARP para Ace Stream"
+      message:@"Cloudflare recibe tu IP y una clave pública. Condiciones en cloudflare.com/public-resolver-mobile-terms/"
       preferredStyle:UIAlertControllerStyleAlert];
-  for (NSNumber *use in @[@YES, @NO]) {
-    [alert addAction:[UIAlertAction actionWithTitle:use.boolValue ? @"Aceptar condiciones y usar WARP" : @"Conectar directamente"
+  [alert addAction:[UIAlertAction actionWithTitle:@"Aceptar condiciones y usar WARP"
       style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [defaults setBool:use.boolValue forKey:@"mpgc.warp"];
-        [alert dismissViewControllerAnimated:YES completion:^{
+        [defaults setBool:YES forKey:@"mpgc.warp.accepted"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
           if (onGuide() && !app_away()) resume();
-        }];
+        });
       }]];
-  }
   [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
   [mp_presenter() presentViewController:alert animated:YES completion:nil];
   return YES;
@@ -286,12 +284,12 @@ static BOOL askWarp(BOOL change, void (^resume)(void)) {
 #endif
 
 #if MPGC_OUTPACE
-extern void *mpgc_ace_start(const char *, const char *);
+extern void *mpgc_ace_start(const char *, const char *, int);
 extern int mpgc_ace_status(void *);
 extern void mpgc_ace_stop(void *);
 static void *aceHandle;
 static NSString *aceKey;
-static BOOL acePlaying;
+static BOOL acePlaying, directOnce;
 static __weak UIAlertController *aceProgress;
 
 static NSMutableArray<NSString *> *aceQueue;
@@ -348,6 +346,7 @@ static void clearProbes(void) {
 }
 static void stopAce(void) {
   ++aceRevision;
+  directOnce = NO;
   clearProbes();
   if (aceHandle)
     mpgc_ace_stop(aceHandle);
@@ -373,7 +372,7 @@ static void showAceProgress(NSString *text) {
 }
 
 static void startFixture(NSDictionary *game) {
-  if (askWarp(NO, ^{ startFixture(game); })) return;
+  if (askWarp(^{ startFixture(game); })) return;
   stopAce();
   aceAuto = YES;
   aceTitle = game[@"name"];
@@ -437,11 +436,48 @@ static void startFixture(NSDictionary *game) {
   }
 }
 
+static void warpFailure(void) {
+  NSMutableOrderedSet *signals = [NSMutableOrderedSet orderedSet];
+  if (runningID) [signals addObject:runningID];
+  for (int i = 0; i < ACE_SLOTS; ++i)
+    if (pendingID[i]) [signals addObject:pendingID[i]];
+  if (aceQueue) [signals addObjectsFromArray:aceQueue];
+  NSString *title = aceTitle, *fixture = aceFixture;
+  BOOL international = aceInternational, playing = acePlaying;
+  stopAce();
+  if (playing && player_open()) player_close();
+  NSUInteger rev = aceRevision;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    if (rev != aceRevision || !onGuide() || app_away()) return;
+    UIAlertController *panel = [UIAlertController alertControllerWithTitle:@"No se puede conectar a la VPN"
+        message:@"Sin WARP, los pares podrán ver tu IP. Tu elección solo se aplicará a esta reproducción."
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *exit = [UIAlertAction actionWithTitle:@"Salir" style:UIAlertActionStyleCancel handler:nil];
+    [panel addAction:exit];
+    [panel addAction:[UIAlertAction actionWithTitle:@"Continuar sin VPN" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (rev != aceRevision || !onGuide() || app_away()) return;
+            stopAce();
+            aceTitle = title;
+            aceInternational = international;
+            aceFixture = fixture;
+            aceQueue = signals.array.mutableCopy;
+            directOnce = aceAuto = YES;
+            showAceProgress(@"Buscando señal sin VPN…");
+          });
+        }]];
+    panel.preferredAction = exit;
+    [mp_presenter() presentViewController:panel animated:YES completion:nil];
+  });
+}
+
 static void raceAce(void) {
   int active = 0, best = -1, top = 0;
   double now = app_now();
   for (int i = 0; i < ACE_SLOTS; ++i) {
     int status = pendingAce[i] ? mpgc_ace_status(pendingAce[i]) : -1;
+    if (status == -3 && !directOnce) { warpFailure(); return; }
     if (status == -2) aceFrozen = YES;
     BOOL delayed = aceFixture && status > 0 && (status & (1 << 24));
     if (delayed) {
@@ -465,7 +501,7 @@ static void raceAce(void) {
       pendingKey[i] = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
       pendingID[i] = cid;
       pendingSince[i] = now;
-      pendingAce[i] = mpgc_ace_start(cid.UTF8String, pendingKey[i].UTF8String);
+      pendingAce[i] = mpgc_ace_start(cid.UTF8String, pendingKey[i].UTF8String, directOnce);
       if (!pendingAce[i]) recordAce(cid, @"Error al iniciar");
     }
     if (pendingAce[i])
@@ -514,7 +550,7 @@ static void raceAce(void) {
 
 
 static void startAce(NSString *input) {
-  if (askWarp(NO, ^{ startAce(input); })) return;
+  if (askWarp(^{ startAce(input); })) return;
   NSString *cid = [input.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if ([cid hasPrefix:@"acestream://"])
     cid = [cid substringFromIndex:12];
@@ -525,7 +561,8 @@ static void startAce(NSString *input) {
   }
   stopAce();
   aceKey = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
-  aceHandle = mpgc_ace_start(cid.UTF8String, aceKey.UTF8String);
+  runningID = cid;
+  aceHandle = mpgc_ace_start(cid.UTF8String, aceKey.UTF8String, directOnce);
   if (!aceHandle) {
     toast("No se pudo iniciar Outpace.", 3000, NULL);
     return;
@@ -558,6 +595,10 @@ static void promptAce(void) {
 static void tickAce(void) {
   if (!aceHandle && !aceAuto)
     return;
+  if (aceHandle && !directOnce && mpgc_ace_status(aceHandle) == -3) {
+    warpFailure();
+    return;
+  }
   if (app_away() || (acePlaying ? !player_open() : !onGuide())) {
     stopAce();
     return;
@@ -1218,7 +1259,7 @@ static void fillItem(NSDictionary *it, Item *out) {
 - (void)tune:(NSDictionary *)entry airing:(BOOL)airing {
 #if MPGC_OUTPACE
   if (([entry[@"tune"][@"aceIDs"] count] || [entry[@"aceIDs"] count]) &&
-      askWarp(NO, ^{ [self tune:entry airing:airing]; })) return;
+      askWarp(^{ [self tune:entry airing:airing]; })) return;
 #endif
   if (entry[@"manual"]) {
     NSDictionary *target = entry[@"tune"] ?: entry;
@@ -1437,7 +1478,7 @@ void mpgc_release_tile(int menu) {
 static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^automatic)(void)) {
   BOOL p2p = [channel[@"aceIDs"] count] > 0;
 #if MPGC_OUTPACE
-  if (p2p && askWarp(NO, ^{ chooseSignal(channel, game, automatic); })) return;
+  if (p2p && askWarp(^{ chooseSignal(channel, game, automatic); })) return;
 #endif
   NSArray *choices = p2p ? channel[@"aceIDs"] : channel[@"sources"];
   NSMutableArray *titles = [NSMutableArray arrayWithObject:@"Automática"];
@@ -1448,10 +1489,6 @@ static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^autom
     [titles addObject:[NSString stringWithFormat:@"Señal %lu  ·  %@  ·  %@", (unsigned long)i+1,
                        quality ?: @"P2P", result]];
   }
-#if MPGC_OUTPACE
-  if (p2p) [titles addObject:[NSUserDefaults.standardUserDefaults boolForKey:@"mpgc.warp"] ?
-      @"Conexión · Preferir WARP" : @"Conexión · Directa"];
-#endif
   [titles addObject:@"Cancelar"];
   MPSheetController *panel = [MPSheetController new];
   panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -1461,12 +1498,6 @@ static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^autom
         subtitle:p2p ? @"Calidad anunciada y último intento. Sin WARP los pares pueden ver tu IP." : @"Elige una señal del canal"
          choices:titles menu:YES initial:0 choose:^(int32_t i) {
     [weakPanel dismissViewControllerAnimated:YES completion:^{
-#if MPGC_OUTPACE
-      if (p2p && onGuide() && !app_away() && i == (int)choices.count+1) {
-        askWarp(YES, ^{ chooseSignal(channel, game, automatic); });
-        return;
-      }
-#endif
       if (!onGuide() || app_away() || i < 0 || i > (int)choices.count) return;
       if (!i) { automatic(); return; }
       if (!p2p) {

@@ -27,6 +27,13 @@ struct CompatibilityVideo: UIViewRepresentable {
   @Published var paused = false
   @Published var tracks = [(Int, String, String)]()
   var ace: UnsafeMutableRawPointer?
+  var directOnce = false
+  @Published var warpFailed = false
+  func blockDirect() {
+    close()
+    note = "Reproducción detenida"
+    warpFailed = true
+  }
   private var opened = Set<String>()
   private var started = false
   private var engineFailed = false
@@ -65,13 +72,17 @@ struct CompatibilityVideo: UIViewRepresentable {
       try Task.checkCancellation()
       while pending.count < 3 && next < ids.count {
         let key = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        if let h = mpgc_ace_start(ids[next], key) { pending.append((h, key, Date())) }
+        if let h = mpgc_ace_start(ids[next], key, directOnce ? 1 : 0) { pending.append((h, key, Date())) }
         next += 1
       }
       note = "Comprobando señales · \(next) de \(ids.count)"
       for i in pending.indices.reversed() {
         let (handle, key, date) = pending[i]
         let status = mpgc_ace_status(handle)
+        if status == -3 && !directOnce {
+          blockDirect()
+          return nil
+        }
         if status > 0 {
           ace = handle
           pending.remove(at: i)
@@ -263,6 +274,7 @@ struct CompatibilityVideo: UIViewRepresentable {
     var choices = request.choices
     if !request.channels.isEmpty {
       guard let url = try? await live(request.channels), let c = Choice(local: url) else {
+        if warpFailed { return }
         note = "Ninguna señal ha avanzado. Prueba más tarde."
         finished = true
         return
@@ -312,6 +324,10 @@ struct CompatibilityVideo: UIViewRepresentable {
       var selectedAudio = false
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        if let ace, !directOnce && (mpgc_ace_status(ace) == -3 || mp_warp_active() == 0) {
+          blockDirect()
+          return
+        }
         if let native {
           if native.currentItem?.status == .failed
             || (native.currentItem?.status == .readyToPlay && !playing && stuck > 8
@@ -597,24 +613,31 @@ struct Watch: View {
         }.accessibilityLabel("Cerrar")
       }
     }.tint(.white).task(id: retry) {
-      if !request.channels.isEmpty && UserDefaults.standard.object(forKey: "mpgc.warp") == nil {
+      let defaults = UserDefaults.standard
+      if !request.channels.isEmpty && !defaults.bool(forKey: "mpgc.warp") && !defaults.bool(forKey: "mpgc.warp.accepted") {
         askWarp = true
         return
       }
       await engine.play(request, library: library, lang: language)
     }
-      .alert("WARP para Ace Stream", isPresented: $askWarp) {
+      .alert("Activar WARP para Ace Stream", isPresented: $askWarp) {
         Button("Aceptar condiciones y usar WARP") {
-          UserDefaults.standard.set(true, forKey: "mpgc.warp")
+          UserDefaults.standard.set(true, forKey: "mpgc.warp.accepted")
           retry += 1
         }
-        Button("Conectar directamente") {
-          UserDefaults.standard.set(false, forKey: "mpgc.warp")
-          retry += 1
-        }
-        Button("Cancelar", role: .cancel) { dismiss() }
+        Button("Salir", role: .cancel) { dismiss() }
       } message: {
-        Text("Solo para los pares y trackers de Outpace. Cloudflare recibe tu IP y una clave pública. Si falla WARP, se conecta directamente y los pares pueden ver tu IP. Condiciones en cloudflare.com/public-resolver-mobile-terms/")
+        Text("Cloudflare recibe tu IP y una clave pública. Condiciones en cloudflare.com/public-resolver-mobile-terms/")
+      }
+      .alert("No se puede conectar a la VPN", isPresented: $engine.warpFailed) {
+        Button("Continuar sin VPN", role: .destructive) {
+          engine.directOnce = true
+          engine.warpFailed = false
+          retry += 1
+        }
+        Button("Salir", role: .cancel) { dismiss() }
+      } message: {
+        Text("Sin WARP, los pares podrán ver tu IP. Tu elección solo se aplicará a esta reproducción.")
       }
       .onDisappear {
         engine.close()

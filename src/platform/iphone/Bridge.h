@@ -2,7 +2,7 @@
 #import "../tvos/MPGCData.h"
 #import "../../core/sbengine.h"
 const sbe_api *sbe_get(void);
-void *mpgc_ace_start(const char *, const char *);
+void *mpgc_ace_start(const char *, const char *, int);
 int mp_warp_active(void);
 int mpgc_ace_status(void *);
 void mpgc_ace_stop(void *);
