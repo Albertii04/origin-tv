@@ -39,3 +39,17 @@ Regenera los tres PNG desde la raíz con `swift packaging/tvos/Icon.swift --ipho
 AVKit usa `requiresLinearPlayback` para los canales en iOS y tvOS. El tipo de contenido determina el modo de reproducción incluso si el servidor anuncia una duración. En el reproductor alternativo se desactiva la barra de mpv, se mantienen los controles de posición para películas y episodios y se indica «EN DIRECTO» para los canales. En tvOS la posición del reproductor alternativo se indica en números.
 
 Ambos productos dibujan las tarjetas de Inicio con `src/platform/tvos/PlatformArt.h` y los PNG y JPG de `packaging/tvos/Providers`. Para comparar los dos paquetes, pasa la ruta de la app de iPhone como segundo argumento de `tests/mpgc/release.sh`.
+
+## Menú global y reproducción bajo demanda en 4.30
+
+El menú principal de tvOS agrupa las pestañas en un único destino de foco y procesa una selección adyacente por contacto o pulsación. Los menús de plataforma y VoiceOver conservan los botones independientes. Las pruebas de secuencias de entrada se ejecutan con `bash tests/mpgc/navigation.sh`.
+
+Para películas y series en iPhone se conserva AVKit como primera opción en formatos compatibles. Cuando hace falta mpv, el dispositivo intenta el mismo motor gráfico OpenGL que en Apple TV, con una superficie GLKit independiente y sin bloquear el hilo principal hasta el instante de presentación. GLKit y OpenGL ES están obsoletos en iOS. Se conserva la salida de software si falla la inicialización de la GPU. La televisión en directo mantiene su ruta anterior.
+
+Para comparar el trabajo del hilo principal, se usó un MKV local H.264 1080p a 30 fps sin audio con un patrón testsrc2. En la app de pruebas se midió desde la entrada en drawFrame hasta la entrega de la imagen al sistema. La medición incluye las esperas, no mide el tiempo completo de GPU ni la red. Con la salida previa fueron 7349,8 ms para 253 entregas y en la nueva 761,3 ms para 249. El contador de descartes de mpv fue cero en ambos casos.
+
+## Arranque y espera de datos en 4.31
+
+El arranque reproduce una animación local sin audio con AVPlayerLayer. El nombre se estira hasta revelar el icono. Se puede regenerar con `python3 packaging/apple/intro.py` en macOS. Con Reducir movimiento se muestra el símbolo mediante un fundido. La animación solo aparece al iniciar el proceso. Los catálogos se cargan por debajo.
+
+Para películas y series con mpv en iPhone se solicitan hasta 20 segundos de lectura anticipada con el límite de memoria anterior de 48 MiB. Si la reproducción P2P deja de avanzar durante dos segundos y el reproductor informa de espera de datos, el aviso muestra la velocidad y los pares del motor. Son estadísticas agregadas del motor. Un par conectado puede no entregar la siguiente pieza necesaria. En las pruebas de desarrollo con el mismo clip y un único par local, al retrasar piezas intermedias se agotó el búfer a los 2,73 segundos sin pérdidas de fotogramas notificadas.

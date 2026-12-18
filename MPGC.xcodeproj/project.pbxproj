@@ -435,8 +435,8 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.29.0";
-        CURRENT_PROJECT_VERSION = "429";
+        MARKETING_VERSION = "4.31.0";
+        CURRENT_PROJECT_VERSION = "431";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
@@ -444,7 +444,7 @@
         CLANG_ENABLE_OBJC_ARC = "YES";
         HEADER_SEARCH_PATHS = "$(SRCROOT)/build/apple/ibuild/tvos/include";
         LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/apple/phone", "$(SRCROOT)/build/apple/phone/mpv");
-        OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration";
+        OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration -framework GLKit -framework OpenGLES";
         LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
         ENABLE_USER_SCRIPT_SANDBOXING = "NO";
         ENABLE_DEBUG_DYLIB = "NO";
@@ -462,8 +462,8 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.29.0";
-        CURRENT_PROJECT_VERSION = "429";
+        MARKETING_VERSION = "4.31.0";
+        CURRENT_PROJECT_VERSION = "431";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
@@ -471,7 +471,7 @@
         CLANG_ENABLE_OBJC_ARC = "YES";
         HEADER_SEARCH_PATHS = "$(SRCROOT)/build/apple/ibuild/tvos/include";
         LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/apple/phone", "$(SRCROOT)/build/apple/phone/mpv");
-        OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration";
+        OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration -framework GLKit -framework OpenGLES";
         LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
         ENABLE_USER_SCRIPT_SANDBOXING = "NO";
         ENABLE_DEBUG_DYLIB = "NO";

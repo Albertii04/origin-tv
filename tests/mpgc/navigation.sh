@@ -80,3 +80,33 @@ assert(!gate.accept(-1, now: 4.47))
 assert(gate.accept(-1, now: 4.85))
 SWIFT
 xcrun swift build/mpgc-menu.swift
+
+# Global menu uses a single focus target. Count physical gestures, not move events.
+sed -n '/^struct MainMenuGate {/,/^}/p' src/platform/tvos/Navigation.swift > build/mpgc-global.swift
+cat >> build/mpgc-global.swift <<'SWIFT'
+var main = MainMenuGate()
+assert(main.press(true, now: 0))
+for i in 1...40 {
+    let time = Double(i) / 10
+    assert(!main.press(true, now: time))
+    assert(!main.move(now: time))
+}
+_ = main.press(false, now: 4.01)
+assert(!main.move(now: 4.02))
+assert(main.press(true, now: 4.09))
+_ = main.press(false, now: 4.12)
+main.touch(true, now: 4.22)
+assert(main.move(now: 4.24))
+assert(!main.move(now: 5.3))
+assert(!main.press(true, now: 5.4))
+_ = main.press(false, now: 5.44)
+main.touch(false, now: 5.48)
+assert(!main.move(now: 5.51))
+main.touch(true, now: 5.61)
+assert(main.move(now: 5.68))
+main.touch(false, now: 5.70)
+assert(main.move(now: 6.4))
+assert(!main.move(now: 6.6))
+print("Main menu: held click, fast distinct clicks, long swipe, combined input and momentum passed")
+SWIFT
+xcrun swift build/mpgc-global.swift

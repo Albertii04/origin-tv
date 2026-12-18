@@ -6,6 +6,8 @@ test -d "$app"
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = MPGC.TV
 test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = AppleTVOS
 test -s "$app/Assets.car"
+test -s "$app/Intro.mp4"
+test -s "$app/Intro.png"
 shelf="$app/PlugIns/MPGCShelf.appex"
 test -s "$shelf/MPGCShelf"
 test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$shelf/Info.plist")" = com.apple.tv-top-shelf
@@ -16,10 +18,10 @@ for provider in nfx dnp hbm atp amp; do
   test -s "$app/Providers/$provider.png"
 done
 if [[ -n "${2:-}" ]]; then
-  for image in "$app"/Providers/*.{png,jpg}; do
-    cmp "$image" "$2/Providers/${image##*/}"
+  for image in "$app"/Providers/*.{png,jpg} "$app"/Intro.{mp4,png}; do
+    cmp "$image" "$2/${image#"$app/"}"
   done
-  echo 'iPhone and Apple TV dock assets match'
+  echo 'iPhone and Apple TV dock and launch assets match'
 fi
 test -s "$app/Frameworks/libmpv.dylib"
 test -s "$app/libsbengine.dylib"

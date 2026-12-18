@@ -7,9 +7,13 @@ int mpgc_ace_status(void *);
 void mpgc_ace_stop(void *);
 UIImage * _Nullable MPPhoneBadge(NSString * _Nonnull code);
 @interface PhoneSurface : UIView
+@property(nonatomic) BOOL onDemand;
 - (void)openURL:(NSURL *)url resume:(double)seconds language:(NSString *)language;
 - (void)command:(NSString *)text;
 - (double)number:(NSString *)key;
 - (NSString *)text:(NSString *)key;
 - (void)stop;
+@end
+
+@interface MPLaunchHost : UIView
 @end

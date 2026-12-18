@@ -217,10 +217,11 @@ struct CompatibilityVideo: UIViewRepresentable {
       return nil
     }
   }
-  func openCompatibility(_ url: URL, _ resume: Double, _ lang: String) {
+  func openCompatibility(_ url: URL, _ resume: Double, _ lang: String, onDemand: Bool) {
     native?.pause()
     native = nil
     let v = PhoneSurface()
+    v.onDemand = onDemand
     v.open(url, resume: resume, language: lang == "es" ? "spa,es" : "eng,en")
     surface = v
     let subtitle = UserDefaults.standard.string(forKey: "subtitle") ?? "off"
@@ -316,7 +317,7 @@ struct CompatibilityVideo: UIViewRepresentable {
         }
         player.play()
       } else {
-        openCompatibility(url, resume, lang)
+        openCompatibility(url, resume, lang, onDemand: !request.isLive)
       }
       var last = 0.0
       var stuck = 0
@@ -328,7 +329,7 @@ struct CompatibilityVideo: UIViewRepresentable {
             || (native.currentItem?.status == .readyToPlay && !playing && stuck > 8
               && native.currentItem?.presentationSize == .zero)
           {
-            openCompatibility(url, max(resume, time), lang)
+            openCompatibility(url, max(resume, time), lang, onDemand: !request.isLive)
             stuck = 0
             continue
           }
@@ -377,10 +378,23 @@ struct CompatibilityVideo: UIViewRepresentable {
         } else if !paused || !playing {
           stuck += 1
         }
+        // Report a data wait only when the player confirms buffering. A pause,
+        // a slow frame or the number of connected peers alone is not evidence.
+        if !request.isLive && !c.hash.isEmpty && !paused && stuck >= 4 && stuck % 2 == 0 {
+          let waiting = native?.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            || surface?.text("paused-for-cache") == "yes"
+          if waiting {
+            var stats = sbe_stats()
+            if sbe_get().pointee.stats(&stats) == 0 {
+              let peers = stats.peers == 1 ? "1 par" : "\(stats.peers) pares"
+              note = "Cargando vídeo · \(peers) · \(stats.down_bps / 1024) KiB/s"
+            }
+          }
+        }
         last = time
         if stuck > 44 {
           if native != nil && !playing {
-            openCompatibility(url, resume, lang)
+            openCompatibility(url, resume, lang, onDemand: !request.isLive)
             stuck = 0
             continue
           }

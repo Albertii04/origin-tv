@@ -1,4 +1,5 @@
 #import "NativeSheets.h"
+#import "LaunchMark.h"
 #include "core/i18n.h"
 #include "screens/confirmcard.h"
 // UIKit presentation for Origin. The screen models still own layout, account state,
@@ -1319,6 +1320,12 @@ void mp_scene_stop(void) {
   remote_pad_reset();
 }
 void mp_scene_begin(void) {
+  static MPIntroCover *intro;
+  static BOOL launched;
+  if (!launched && mp_origin_window().windowScene && !app_away()) {
+    launched = YES;
+    intro = MPIntro(mp_origin_window());
+  }
   recording = NO;
   UIViewController *host = mp_origin_window().rootViewController;
   if (!host || !mp_origin_window().windowScene || !app_splash_done || app_away()) {
@@ -1334,6 +1341,11 @@ void mp_scene_begin(void) {
     canvas.windowLevel = UIWindowLevelNormal + 1;
     canvas.rootViewController = stage;
     [canvas makeKeyAndVisible];
+    if (intro) {
+      [canvas addSubview:intro];
+      MPFinishIntro(intro);
+      intro = nil;
+    }
     remote_pad_reset();
   }
   if (!stage.page || routePending) {

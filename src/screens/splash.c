@@ -230,10 +230,9 @@ void splash_draw(void) {
   } /* right after signing in: the same loading carries on, no mark */
   float t = frozen >= 0 ? frozen : animStart > 0 ? (float)(app_now() - animStart) : 0;
 #if SB_REMOTE_PAD
-  float a0 = ease_apply(EASE_CSS_EASEOUT, t / .5f);
+  // The UIKit launch layer owns both lettering and the vector mark.
   gfx_opacity_push(1 - ease_apply(EASE_IN_OUT, x));
-  gfx_rect(0,0,SB_W,SB_H,RGB(7,12,31));
-  text_draw("MPGC.TV", SB_W/2, SB_H/2 - 88 + (1-a0)*15, 132, 800, WHITE_A((int)(255*a0)), 0,0,ALIGN_CENTER);
+  gfx_rect(0,0,SB_W,SB_H,RGB(6,6,9));
   gfx_opacity_pop();
   return;
 #endif

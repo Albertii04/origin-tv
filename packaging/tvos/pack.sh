@@ -37,6 +37,7 @@ cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences
 python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"
+cp "$ROOT"/packaging/apple/Intro.{mp4,png} "$A/"
 mkdir -p "$A/Providers"
 cp "$ROOT"/packaging/tvos/Providers/*.{png,jpg} "$A/Providers/"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "MPGC.TV"\n}\n' "$APPID" "$V" > "$A/appinfo.json"

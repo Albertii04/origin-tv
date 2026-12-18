@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct LaunchHost: UIViewRepresentable {
+  func makeUIView(context: Context) -> MPLaunchHost { MPLaunchHost() }
+  func updateUIView(_ uiView: MPLaunchHost, context: Context) {}
+}
+
 @main struct PhoneApp: App {
   @StateObject var library = Library()
   var body: some Scene {
@@ -16,7 +21,7 @@ import SwiftUI
         NavigationStack { Account() }.tabItem {
           Label("Ajustes", systemImage: "person.crop.circle")
         }
-      }.environmentObject(library).preferredColorScheme(.dark).tint(.mint)
+      }.overlay(LaunchHost().ignoresSafeArea().allowsHitTesting(false)).environmentObject(library).preferredColorScheme(.dark).tint(.mint)
         .task {
           library.loadProfiles()
           await library.sync()

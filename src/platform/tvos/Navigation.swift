@@ -66,6 +66,55 @@ struct MenuStepGate {
     }
 }
 
+// Keep a single focus target on the global bar. A move can arrive from
+// both the focus engine and the clickpad, including after the finger lifts.
+struct MainMenuGate {
+    private var touching = false
+    private var consumed = false
+    private var pressed = false
+    private var until = -Double.infinity
+
+    mutating func touch(_ down: Bool, now: Double) {
+        if down && !touching { consumed = pressed }
+        if !down && consumed { until = now + 0.40 }
+        touching = down
+    }
+    mutating func press(_ down: Bool, now: Double) -> Bool {
+        guard down else {
+            if pressed { until = now + 0.40 }
+            pressed = false
+            return false
+        }
+        guard !pressed else { return false }
+        pressed = true
+        if touching && consumed { return false }
+        consumed = true
+        return true
+    }
+    mutating func move(now: Double) -> Bool {
+        guard !pressed else { return false }
+        if touching {
+            guard !consumed else { return false }
+            consumed = true
+        } else if now < until {
+            until = now + 0.40
+            return false
+        }
+        until = now + 0.40
+        return true
+    }
+}
+
+private final class MenuContact: UIGestureRecognizer {
+    var contact: ((Bool) -> Void)?
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { contact?(true) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func reset() { contact?(false); super.reset() }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+}
+
 // Observe the Siri Remote without consuming Select, Menu or system gestures.
 private final class MenuPressObserver: UIGestureRecognizer {
     var began: ((Int) -> Void)?
@@ -84,6 +133,13 @@ private final class MenuPressObserver: UIGestureRecognizer {
 
 private final class NavigationModel: ObservableObject {
     var gate = MenuStepGate()
+    var mainGate = MainMenuGate()
+    func advance(_ direction: Int) {
+        let items = menu.items.sorted { $0.x < $1.x }
+        guard let i = items.firstIndex(where: { $0.id == menu.selection }),
+              items.indices.contains(i + direction) else { return }
+        command?(0, Int32(items[i + direction].id))
+    }
     @Published var page: UIView?
     @Published var menu = MenuState()
     var movement: Int = 0
@@ -122,11 +178,23 @@ private struct NavigationBar: View {
         }
     }
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private var grouped: Bool { !menu.provider && !voiceOver }
     private func tab(_ item: Destination) -> some View {
         let focused = cursor == item.id && menu.enabled
-        return Button {
-            model.command?(1, Int32(item.id))
-        } label: {
+        return Button { model.command?(1, Int32(item.id)) } label: {
+            face(item, focused: focused)
+        }
+        .buttonStyle(TabStyle())
+        .disabled(cursor == nil && item.id != menu.selection)
+        .focused($cursor, equals: item.id)
+        .prefersDefaultFocus(menu.enabled && menu.selection == item.id, in: scope)
+        .accessibilityLabel(item.profile && menu.guest ? "Vincular Stremio" : item.label)
+        .accessibilityAddTraits(item.current ? .isSelected : [])
+        .position(x: item.x + item.width / 2, y: 56)
+    }
+
+    private func face(_ item: Destination, focused: Bool) -> some View {
             ZStack {
                 if item.profile {
                     avatar.frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
@@ -158,14 +226,6 @@ private struct NavigationBar: View {
             }
             .frame(width: item.width, height: 60)
             .contentShape(Capsule())
-        }
-        .buttonStyle(TabStyle())
-        .disabled(cursor == nil && item.id != menu.selection)
-        .focused($cursor, equals: item.id)
-        .prefersDefaultFocus(menu.enabled && menu.selection == item.id, in: scope)
-        .accessibilityLabel(item.profile && menu.guest ? "Vincular Stremio" : item.label)
-        .accessibilityAddTraits(item.current ? .isSelected : [])
-        .position(x: item.x + item.width / 2, y: 56)
     }
 
     var body: some View {
@@ -176,7 +236,22 @@ private struct NavigationBar: View {
                     .frame(width: tile ? 150 : 208, height: tile ? 90 : 74, alignment: .leading)
                     .position(x: tile ? 133 : 162, y: 56).accessibilityHidden(true)
             }
-            ForEach(menu.items) { item in tab(item) }
+            if grouped {
+                Button { model.command?(1, Int32(menu.selection)) } label: {
+                    ZStack {
+                        ForEach(menu.items) { item in
+                            face(item, focused: menu.enabled && menu.selection == item.id)
+                                .position(x: item.x + item.width / 2, y: 56)
+                        }
+                    }.frame(width: 1920, height: 112)
+                }
+                .buttonStyle(TabStyle())
+                .prefersDefaultFocus(menu.enabled, in: scope)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: menu.selection)
+                .accessibilityLabel(menu.items.first { $0.id == menu.selection }?.label ?? "")
+            } else {
+                ForEach(menu.items) { item in tab(item) }
+            }
         }
         .frame(width: 1920, height: 112)
         .focusScope(scope)
@@ -186,6 +261,10 @@ private struct NavigationBar: View {
         .disabled(!menu.enabled)
         .onChange(of: menu, initial: true) { old, state in
             if !state.enabled { model.gate = MenuStepGate() }
+            if grouped {
+                if state.enabled && !old.enabled { resetFocus(in: scope) }
+                return
+            }
             let target = state.enabled ? state.selection : nil
             if state.enabled && (!old.enabled || cursor == nil) { resetFocus(in: scope) }
             if cursor != target && (cursor != nil || target == nil) { cursor = target }
@@ -204,6 +283,10 @@ private struct NavigationBar: View {
             case .down: model.command?(2, 0)
             case .left, .right:
                 let delta = direction == .left ? -1 : 1
+                if grouped {
+                    if model.mainGate.move(now: ProcessInfo.processInfo.systemUptime) { model.advance(delta) }
+                    return
+                }
                 guard model.gate.accept(delta, now: ProcessInfo.processInfo.systemUptime) else { return }
                 let items = menu.items.sorted { $0.x < $1.x }
                 guard let i = items.firstIndex(where: { $0.id == (cursor ?? menu.selection) }) else { return }
@@ -280,9 +363,26 @@ final class NavigationController: UIViewController {
         observer.delaysTouchesEnded = false
         observer.began = { [weak self] direction in
             guard let self, self.model.menu.enabled else { return }
-            self.model.gate.begin(direction)
+            if self.model.menu.provider || UIAccessibility.isVoiceOverRunning {
+                self.model.gate.begin(direction)
+            } else if self.model.mainGate.press(true, now: ProcessInfo.processInfo.systemUptime) {
+                self.model.advance(direction)
+            }
         }
-        observer.ended = { [weak self] in self?.model.gate.end() }
+        observer.ended = { [weak self] in
+            self?.model.gate.end()
+            _ = self?.model.mainGate.press(false, now: ProcessInfo.processInfo.systemUptime)
+        }
+        let contact = MenuContact(target: nil, action: nil)
+        contact.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+        contact.allowedPressTypes = []
+        contact.cancelsTouchesInView = false
+        contact.delaysTouchesBegan = false
+        contact.delaysTouchesEnded = false
+        contact.contact = { [weak self] down in
+            self?.model.mainGate.touch(down, now: ProcessInfo.processInfo.systemUptime)
+        }
+        host.view.addGestureRecognizer(contact)
         host.view.addGestureRecognizer(observer)
     }
 
