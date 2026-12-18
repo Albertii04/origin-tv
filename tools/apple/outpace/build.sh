@@ -13,6 +13,7 @@ git init -q
 git fetch --depth 1 https://github.com/outpace-stream/outpace-engine "$revision"
 git checkout -q --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
+git apply "$here/apple-logs.patch"
 cp "$here/mpgc.rs" crates/ace-engine/src/
 echo 'mod mpgc;' >> crates/ace-engine/src/lib.rs
 # Rust 1.93 ships this API behind a gate. tvOS also needs std built from rust-src.

@@ -283,13 +283,9 @@ static MPGCLiveRecovery *recovery(void) {
   if (!policy) policy = [MPGCLiveRecovery new];
   return policy;
 }
-static NSArray *numberedIDs;
 static void recordAce(NSString *cid, NSString *result) {
   if (!cid) return;
   signalResult(cid, result);
-  NSUInteger i = [numberedIDs indexOfObject:cid];
-  if (numberedIDs && i != NSNotFound)
-    fprintf(stderr, "[live-tv] %s #%lu %s\n", aceTitle.UTF8String, (unsigned long)i + 1, result.UTF8String);
 }
 static NSString *aceFixture, *lastFixture, *lastSource;
 static NSMutableSet *skippedSources;
@@ -299,7 +295,6 @@ static NSString *fixtureKey(NSDictionary *game) {
 }
 static void queueMatch(NSDictionary *game, NSArray *ids) {
   aceFixture = fixtureKey(game);
-  numberedIDs = [ids copy];
   aceQueue = [recovery() automaticQueue:ids now:app_now()];
   if ([aceFixture isEqual:lastFixture] && app_now() - lastSelected < 4 * 3600)
     [aceQueue removeObjectsInArray:skippedSources.allObjects ?: @[]];
@@ -340,7 +335,6 @@ static void stopAce(void) {
   aceDelayed = aceFrozen = NO;
   runningID = nil;
   [recovery() reset];
-  numberedIDs = nil;
   [aceProgress dismissViewControllerAnimated:NO completion:nil];
   aceProgress = nil;
 }
@@ -1215,8 +1209,7 @@ static void fillItem(NSDictionary *it, Item *out) {
     aceAuto = YES;
     aceInternational = [entry[@"group"] isEqual:@"beIN SPORTS"];
     aceTitle = entry[@"name"];
-    numberedIDs = entry[@"aceIDs"];
-    aceQueue = [recovery() automaticQueue:numberedIDs now:app_now()];
+    aceQueue = [recovery() automaticQueue:entry[@"aceIDs"] now:app_now()];
     showAceProgress(@"Buscando señal del canal…\nLa reproducción P2P comparte tu IP con otros pares.");
     return;
   }
@@ -1439,7 +1432,6 @@ static void chooseSignal(NSDictionary *channel, NSDictionary *game, void (^autom
       aceInternational = [channel[@"group"] isEqual:@"beIN SPORTS"];
       aceTitle = game[@"name"] ?: channel[@"name"];
       if (game) aceFixture = fixtureKey(game);
-      numberedIDs = choices;
       aceQueue = [NSMutableArray arrayWithObject:choices[i-1]];
       showAceProgress([NSString stringWithFormat:@"Comprobando la señal %d…", i]);
 #endif

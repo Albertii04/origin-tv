@@ -1,0 +1,13 @@
+diff --git a/crates/ace-log/src/lib.rs b/crates/ace-log/src/lib.rs
+--- a/crates/ace-log/src/lib.rs
++++ b/crates/ace-log/src/lib.rs
+@@ -43,6 +43,8 @@
+ #[macro_export]
+ macro_rules! alog {
+     ($($arg:tt)*) => {
+-        eprintln!("{} {}", $crate::now(), format_args!($($arg)*))
++        // MPGC.TV embeds this library. Keep argument evaluation and format
++        // checking, but never write peer, channel or session details to stderr.
++        { let _ = format_args!($($arg)*); }
+     };
+ }

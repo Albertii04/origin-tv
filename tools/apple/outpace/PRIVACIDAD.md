@@ -37,3 +37,23 @@ El script usa una copia temporal del código, Cargo en modo offline y un proceso
 - Las pruebas no miden el anonimato, el rendimiento de una retransmisión, la dirección pública tras NAT ni posibles reconexiones de iOS o tvOS. No se usaron cuentas, servidores externos de salida ni partidos.
 
 Antes de valorar un despliegue habría que verificar en una red de pruebas controlada las salidas IPv4, IPv6 y DNS, los cambios de red y la suspensión de la app. Sin una salida independiente y de confianza, el parche no cambia la dirección pública.
+
+## Revisión del 18 de diciembre de 2026
+
+### Cambios posteriores a la 4.33 instalada
+
+En la biblioteca integrada en Apple, la cabecera firmada indica que no se escucha en ningún puerto P2P. Aunque el constructor recibía cero, Outpace leía el valor global 8621 al preparar el saludo. La app solo necesita el servidor local de vídeo. El cero en la cabecera describe esa configuración y no filtra el tráfico de red.
+
+El parche de compilación `apple-logs.patch` evita que la macro operativa de Outpace escriba en la consola. Se conserva la evaluación de sus argumentos. También se retiró la escritura del nombre de canal y el número de señal en la consola de tvOS. El selector conserva los resultados en memoria. Esto reduce la información disponible para diagnosticar fallos. Otros componentes del sistema y la app pueden generar sus propios registros.
+
+Para repetir la prueba en Mac con las dependencias de Rust ya descargadas, ejecuta `tools/apple/outpace/embedded-test.sh /ruta/al/clon/outpace-engine`. Inspecciona la cabecera codificada y firmada, comprueba que la consola no contiene el marcador de prueba y verifica el control de emisiones atrasadas. Esta prueba no inicia un directo.
+
+### Motores comparados
+
+- [Outpace e26e853](https://github.com/outpace-stream/outpace-engine/tree/e26e8539cca7c48c8c809734f88173d23e0fe9b4). La revisión fijada coincidía con la rama principal al analizarla. Sigue siendo la opción recomendada para conservar iOS, tvOS y el control de la subida.
+- [CanalPeer 8874ded](https://github.com/pineda89/canalpeer/tree/8874dedcd18267fd3e93b55d2deddfd881df037c). Motor independiente en Go. El cliente iOS configura la ruta automática de forma predeterminada. Se probaron ocho casos locales de `core/route` con túnel simulado, incluidos caída, reconexión y memoria de selección. El modo permanente devuelve un error al fallar, mientras que el automático admite salida directa. El proxy local en `core/route/socks.go` solo ofrece CONNECT. No proporciona el transporte UDP que usa Outpace para los trackers. No se conectó con WARP ni se registró un dispositivo.
+- En CanalPeer, `core/mobile/session.go` no activa `NoSeed` al crear la sesión de directo. La app intenta informar de aperturas con identificador de instalación, plataforma y versión, y envía el identificador de contenido en otro evento de reproducción. Véanse [estadísticas](https://github.com/pineda89/canalpeer/blob/8874dedcd18267fd3e93b55d2deddfd881df037c/core/stats/stats.go) y [política de selección de ruta](https://github.com/pineda89/canalpeer/blob/8874dedcd18267fd3e93b55d2deddfd881df037c/core/route/route.go). Estas llamadas pertenecen al cliente y no son un requisito del protocolo.
+- [Open OTT Play d0bf332](https://github.com/open-ott-play/outpace-acestream/tree/d0bf33207cd0596bbb419f7428bda0a1d4a2a5c9). Derivado de Outpace. En esta revisión no se encontró una ventaja de privacidad sobre el transporte del proyecto principal.
+- [Motor oficial](https://docs.acestream.net/developers/start-playback/) y [Acexy](https://github.com/Javinator9889/acexy). La salida HTTP hacia el reproductor o la multiplexación de sesiones no cambia por sí misma la dirección con la que el motor se conecta a otros pares.
+
+La propiedad útil para una futura ruta protegida es que, si se pierde el transporte, se detenga la sesión sin intentar una conexión directa. El programa instalado sigue saliendo por la red habitual. No se ha añadido un intermediario ni se ha probado la cobertura de un túnel real. [Cloudflare también documenta los límites de WARP](https://developers.cloudflare.com/warp-client/warp-modes/).

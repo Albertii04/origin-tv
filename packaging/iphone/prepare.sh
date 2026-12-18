@@ -16,10 +16,18 @@ if [[ ! -e "$d/phone/mpv/libmpv.dylib" ]]; then
   echo "bb6f8676172cd5d8e0dd80a8d5867ae5b082525d7ee2a7b0ba7b31b17fd3de01  $d/phone/mpv.tgz" | shasum -a 256 -c -
   tar -xzf "$d/phone/mpv.tgz" --strip-components=1 -C "$d/phone/mpv"
 fi
-if [[ ! -e "$d/phone/libace_engine.a" ]]; then
+# Refresh existing libraries when the Apple adapter or its embedded logging policy changes.
+outpace_stale() {
+  local lib="$1/libace_engine.a" src
+  for src in tools/apple/outpace/{build.sh,mpgc.rs,apple-logs.patch}; do
+    if [[ ! -s "$lib" || "$src" -nt "$lib" ]]; then return 0; fi
+  done
+  return 1
+}
+if outpace_stale "$d/phone"; then
   MPGC_OUTPACE_DIR="$d/phone" MPGC_APPLE_PLATFORM=ios bash tools/apple/outpace/build.sh
 fi
-if [[ ! -e "$d/tv/libace_engine.a" ]]; then
+if outpace_stale "$d/tv"; then
   MPGC_OUTPACE_DIR="$d/tv" bash tools/apple/outpace/build.sh
 fi
 if [[ ! -e "$d/tv/MatchSources.plist" ]]; then

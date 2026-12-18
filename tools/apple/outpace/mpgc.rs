@@ -136,8 +136,15 @@ fn delayed_clock(buf: &[u8], now: u64) -> bool {
     false
 }
 
+// No inbound peer listener is started by the embedded player. The signed
+// handshake reads a process-global port, not the argument to AceProvider::new.
+fn live_provider() -> AceProvider {
+    ace_swarm::engine_profile::set_listen_port(0);
+    AceProvider::new(Arc::new(Identity::generate()), 0).with_seeding_enabled(false)
+}
+
 async fn serve(cid: String, token: String, status: Arc<AtomicI32>) -> Option<()> {
-    let provider = AceProvider::new(Arc::new(Identity::generate()), 0).with_seeding_enabled(false);
+    let provider = live_provider();
     let mut source = timeout(Duration::from_secs(60), async {
         let mut src = provider.open(&format!("cid:{cid}")).await.ok()?;
         // Race on usable video data, not on peer count or descriptor lookup.
@@ -263,6 +270,23 @@ pub unsafe extern "C" fn mpgc_ace_stop(session: *mut Session) {
 #[cfg(test)]
 mod tests {
     use super::delayed_clock;
+    #[test]
+    fn embedded_listener_is_not_advertised() {
+        let _provider = super::live_provider();
+        let hello = ace_wire::extended::OutgoingExtendedHandshake {
+            ace_metadata_version: 1,
+            ut_metadata_id: 2,
+            mi: None,
+            node: ace_swarm::engine_profile::node_fields(),
+            peer_ip: None,
+            metadata_size: None,
+        };
+        let payload = hello.sign_and_encode(&super::Identity::generate());
+        let parsed = ace_wire::extended::ExtendedHandshake::parse(&payload).unwrap();
+        let ace_wire::bencode::Bencode::Dict(fields) = parsed.raw else { panic!("handshake") };
+        assert_eq!(fields[b"p".as_slice()].as_int(), Some(0));
+        crate::alog!("MPGC_PRIVATE_LOG_TEST {}", 42);
+    }
     #[test]
     fn only_a_valid_old_dvb_clock_is_rejected() {
         let mut packet = [0xff; 188];
