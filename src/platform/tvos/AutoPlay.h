@@ -11,6 +11,9 @@ static inline int mp_voice(const char *language, const char *description) {
       strcasestr(description, "españa") || strstr(description, "🇪🇸"))
     return 2;
   if (!strcasecmp(language, "es-419") || !strcasecmp(language, "es-MX") ||
+      !strcasecmp(language, "es_419") || !strcasecmp(language, "es_MX") ||
+      !strcasecmp(language, "spl") || strcasestr(description, "es-419") ||
+      strcasestr(description, "es-MX") || strcasestr(description, "latinoamérica") ||
       strcasestr(description, "latino") || strcasestr(description, "latam") ||
       strcasestr(description, "latin american") || strstr(description, "🇲🇽"))
     return 0;

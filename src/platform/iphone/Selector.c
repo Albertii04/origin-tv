@@ -88,3 +88,10 @@ int mp_selection_poll(void) {
   if(checks.items) checks_tick(app_now());
   return selected;
 }
+
+int mp_spanish_track(const char *language, const char *title) {
+  int voice = mp_voice(language, title);
+  if (subs_lang_match(language, "spa")) return voice;
+  if ((!*language || !strcmp(language, "und")) && voice == 2) return 2;
+  return -1;
+}

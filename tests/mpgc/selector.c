@@ -50,8 +50,22 @@ static void check(int batch, int mask, int expected) {
   assert(removed==opened-1);
 }
 int main(void) {
+  assert(mp_spanish_track("es-ES","") > mp_spanish_track("spa",""));
+  assert(mp_spanish_track("spa","Castellano") > mp_spanish_track("spa","Latino"));
+  assert(mp_spanish_track("es_MX","") < mp_spanish_track("spa",""));
+  assert(mp_spanish_track("eng","") < 0);
   check(1, (1<<1)|(1<<3)|(1<<5), 0);
   check(2, 1<<8, 7);
   assert(opened==8);
+  assert(mp_selection_begin(3,"film","spa",120,0));
+  mp_selection_add(0,"https://example.org/a","2160p Latino","","",0,-1);
+  mp_selection_add(1,"https://example.org/b","1080p Castellano","","",0,-1);
+  mp_selection_add(2,"https://example.org/c","720p Castellano","","",0,-1);
+  assert(mp_selection_poll()==1);
+  mp_selection_cancel();
+  assert(mp_selection_begin(1,"film","spa",120,0));
+  mp_selection_add(0,"https://example.org/a","2160p Latino","","",0,-1);
+  assert(mp_selection_poll()==-2);
+  mp_selection_cancel();
   puts("iPhone selector passed: quality, eighth candidate, cleanup");
 }

@@ -111,6 +111,21 @@ static void checks_finish(int keep, const BestRate *winner) {
     cb(winner ? &stream : NULL, winner ? &rateCopy : NULL, ud);
 }
 
+static int checks_better(int i, int best) {
+  const BestRate *a = checks.lane[i].candidate, *b = checks.lane[best].candidate;
+  int x = checks.lane[i].state, y = checks.lane[best].state;
+  if (!strcmp(F.langs.pri, "spa") && x >= MP_MATCH && y >= MP_MATCH) {
+    // When the tracks settle the language, don't let an addon's weaker tag
+    // demote a higher resolution of the same dub.
+    BestRate left = *a, right = *b;
+    left.voice = right.voice = 4;
+    left.tier = right.tier = 0;
+    if (better_by(&left,&right,&F.ord)) return 1;
+    if (better_by(&right,&left,&F.ord)) return 0;
+  }
+  return x != y ? x > y : a < b;
+}
+
 static void checks_tick(double now) {
   if (!checks.items || now - checks.lastPoll < .065)
     return;
@@ -123,10 +138,14 @@ static void checks_tick(double now) {
       int result = mp_probe_poll(i, F.langs.pri, F.langs.fb);
       if (result == MP_WAIT && now - checks.lane[i].opened >= 10)
         result = MP_UNAVAILABLE;
-      if (result < 0) {
+      // Generic spa metadata alone cannot identify the dub. A named edition
+      // is usable unless the audio header contradicts it.
+      int uncertain = result > 0 && result != MP_CASTILIAN &&
+                      !strcmp(F.langs.pri, "spa") && c->voice != 4;
+      if (result < 0 || uncertain) {
         if (result == MP_BAD_AUDIO)
           best_wrong_audio(c->s, F.vid, F.langs.pri);
-        else
+        else if (!uncertain)
           best_skip(c->s->url);
         mp_probe_close(i, 0);
         checks.lane[i].candidate = NULL;
@@ -155,8 +174,7 @@ static void checks_tick(double now) {
     int score = checks.lane[i].state;
     if (!score)
       ++waiting;
-    else if (best < 0 || score > checks.lane[best].state ||
-             (score == checks.lane[best].state && c < checks.lane[best].candidate))
+    else if (best < 0 || checks_better(i, best))
       best = i;
   }
   if (!active) {
@@ -167,8 +185,17 @@ static void checks_tick(double now) {
     return;
   if (!checks.firstReady)
     checks.firstReady = now;
-  // Give slower higher-quality entries time to answer. A verified track outranks an unverified label.
-  if (waiting && now - checks.firstReady < 2.0 && now - F.t0 < MP_CHECK_SECONDS - 5)
-    return;
+  // Keep the playable fallback open until better candidates finish their own
+  // bounded probes. Only lower-priority alternatives get a short grace period.
+  if (waiting && now - F.t0 < MP_CHECK_SECONDS - 5) {
+    const BestRate *ready = checks.lane[best].candidate;
+    for (int i = 0; i < MP_PROBES; ++i) {
+      const BestRate *pending = checks.lane[i].candidate;
+      if (!pending || checks.lane[i].state)
+        continue;
+      if (pending < ready || pending->res > ready->res || now - checks.firstReady < 2.0)
+        return;
+    }
+  }
   checks_finish(best, checks.lane[best].candidate);
 }

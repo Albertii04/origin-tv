@@ -59,3 +59,9 @@ Para películas y series con mpv en iPhone se solicitan hasta 20 segundos de lec
 El adaptador de iPhone en `Selector.c` compila el selector de tvOS de `core/best.c`. Ambos usan la misma cola de cuatro comprobaciones, el mismo análisis de audio y los mismos criterios de desempate. El iPhone entrega la lista reunida en la ficha y usa la prioridad de idioma predeterminada de MPGC.TV. El Apple TV admite preferencias locales y puede empezar a evaluar mientras aún llegan fuentes. La elección se calcula en cada dispositivo y no se sincroniza. Las pruebas deterministas de `tests/mpgc/run.sh` no requieren pares reales.
 
 La reserva predeterminada para vídeo bajo demanda es de hasta 300 segundos. La descarga comienza en paralelo a la reproducción. El tamaño en memoria, el bitrate y la velocidad de los pares limitan la duración real. En iPhone, mpv dedica al búfer de lectura como máximo la octava parte de la memoria física o 512 MiB, lo que sea menor. Tras agotar la reserva, mpv intenta recuperar cuatro segundos antes de continuar. AVPlayer gestiona su propia recuperación. Los directos mantienen su configuración anterior.
+
+## Prioridad de castellano (4.33)
+
+En automático con prioridad de idioma español se busca una pista identificada como castellano o una edición anunciada explícitamente en castellano. Una etiqueta genérica `spa` no permite confirmar la región. En un MKV, un audio identificado como exclusivamente latino invalida el anuncio de castellano. Las URL directas y las cabeceras incompletas dependen de la descripción del proveedor. La selección manual sigue disponible.
+
+Las comprobaciones mantienen una alternativa reproducible mientras terminan las de mayor prioridad, hasta diez segundos por candidato y con margen para iniciar el reproductor dentro del plazo global. Se prueban cuatro a la vez. No se espera indefinidamente a fuentes sin respuesta. El orden de llegada de los datos y la capacidad del dispositivo pueden cambiar el resultado.

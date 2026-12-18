@@ -2256,6 +2256,11 @@ static int first_usable_and_fresh(const Stream *s) {
         if (key == badAudio[i].key && app_now() < badAudio[i].until)
           return 0;
     } else {
+      if (!strcmp(F.langs.pri,"spa") && !is_p2p(s)) {
+        char label[1200];
+        best_stream_info(s,label,sizeof label);
+        if (mp_spanish_evidence(label) != 4) return 0;
+      }
       const char *wanted[] = { F.langs.pri, F.langs.fb };
       if (best_audio_hidden(s, wanted, F.langs.fb[0] ? 2 : 1))
         return 0;
@@ -2509,6 +2514,11 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
   F.durKnown = durMin > 0;
   F.dur = F.durKnown ? durMin : type && !strcmp(type, "series") ? 45 : 110;
   F.prefer = prefer;
+#if SB_REMOTE_PAD
+  // In Spanish auto mode a previous episode's pack must not bypass audio and quality checks.
+  if (!F.first && !strcmp(F.langs.pri, "spa") && F.ord.n && F.ord.c[0] == BEST_C_LANG)
+    F.prefer = NULL;
+#endif
   F.status = status;
   F.cb = done;
   F.ud = ud;

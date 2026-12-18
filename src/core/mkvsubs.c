@@ -889,7 +889,7 @@ int mp_sample_tracks(const unsigned char *data, long count, const char *primary,
   if (!info)
     return MP_BYTES;
   info->size = -1;
-  int answer = MP_BYTES, known = 0, missing = 0;
+  int answer = MP_BYTES, known = 0, missing = 0, latinOnly = 0;
   if (parse_head(info, data, count) && info->haveTracks) {
     for (int i = 0; i < info->ntr; ++i) {
       Track *track = &info->tr[i];
@@ -903,12 +903,14 @@ int mp_sample_tracks(const unsigned char *data, long count, const char *primary,
       if (subs_lang_match(track->lang, primary)) {
         if (!strcmp(primary, "spa") && mp_voice(track->lang, track->name) == 2)
           answer = MP_CASTILIAN;
+        else if (!strcmp(primary, "spa") && mp_voice(track->lang, track->name) == 0)
+          latinOnly = 1;
         else if (answer < MP_MATCH)
           answer = MP_MATCH;
       } else if (*fallback && subs_lang_match(track->lang, fallback))
         missing = 1;
     }
-    if (known && !missing && answer == MP_BYTES && info->ntr < 128)
+    if (known && (!missing || latinOnly) && answer == MP_BYTES && info->ntr < 128)
       answer = MP_BAD_AUDIO;
   }
   for (int i = 0; i < info->ntr; ++i) {

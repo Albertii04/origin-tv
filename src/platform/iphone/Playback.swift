@@ -191,7 +191,9 @@ struct CompatibilityVideo: UIViewRepresentable {
       let result = Int(mp_selection_poll())
       if result != -1 {
         guard eligible.indices.contains(result) else {
-          reason = "No se ha encontrado una fuente disponible para el idioma elegido. Puedes elegir otra en la ficha."
+          reason = lang == "es"
+            ? "No se ha encontrado una fuente identificada como castellano. Puedes elegir otra en la ficha."
+            : "No se ha encontrado una fuente para el idioma elegido. Puedes elegir otra en la ficha."
           return nil
         }
         let pick = eligible[result]
@@ -207,7 +209,7 @@ struct CompatibilityVideo: UIViewRepresentable {
     native = nil
     let v = PhoneSurface()
     v.onDemand = onDemand
-    v.open(url, resume: resume, language: lang == "es" ? "spa,es" : "eng,en")
+    v.open(url, resume: resume, language: lang == "es" ? "es-ES,spa,es" : "eng,en")
     surface = v
     let subtitle = UserDefaults.standard.string(forKey: "subtitle") ?? "off"
     if subtitle == "off" {
@@ -225,6 +227,16 @@ struct CompatibilityVideo: UIViewRepresentable {
       let wanted = characteristic == .audible ? lang : sub
       if wanted == "off" {
         if group.allowsEmptySelection { item.select(nil, in: group) }
+      } else if characteristic == .audible && wanted == "es" {
+        var score: Int32 = -1
+        for option in group.options {
+          let code = option.extendedLanguageTag ?? option.locale?.identifier ?? ""
+          let rank = mp_spanish_track(code, option.displayName)
+          if rank > score {
+            score = rank
+            item.select(option, in: group)
+          }
+        }
       } else if let track = group.options.first(where: {
         $0.locale?.language.languageCode?.identifier == wanted
           || $0.extendedLanguageTag?.hasPrefix(wanted) == true
@@ -297,6 +309,7 @@ struct CompatibilityVideo: UIViewRepresentable {
       var last = 0.0
       var stuck = 0
       var playing = false
+      var selectedAudio = false
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
         if let native {
@@ -322,13 +335,26 @@ struct CompatibilityVideo: UIViewRepresentable {
           subtitleID = surface.text("sid") ?? "no"
           if tracks.isEmpty || Int(surface.number("track-list/count")) != tracks.count + 1 {
             let count = Int(surface.number("track-list/count"))
+            var score: Int32 = -1
+            var preferred: Int?
             tracks = (0..<min(count, 100)).compactMap { j in
               let prefix = "track-list/\(j)/"
               let type = surface.text(prefix + "type") ?? ""
               guard type == "audio" || type == "sub" else { return nil }
+              if !selectedAudio && lang == "es" && type == "audio" && !request.isLive {
+                let rank = mp_spanish_track(surface.text(prefix + "lang") ?? "", surface.text(prefix + "title") ?? "")
+                if rank > score {
+                  score = rank
+                  preferred = Int(surface.number(prefix + "id"))
+                }
+              }
               let title = [surface.text(prefix + "lang"), surface.text(prefix + "title")].compactMap
               { $0 }.joined(separator: " ")
               return (Int(surface.number(prefix + "id")), type, title)
+            }
+            if let preferred {
+              selectedAudio = true
+              if audioID != String(preferred) { surface.command("set aid " + String(preferred)) }
             }
           }
         } else {

@@ -80,6 +80,32 @@ int main(void) {
   now = .8;
   tick();
   assert(calls == 1 && kept == 8 && opened == 8 && !live);
+  // A fast 720p response must not close the race while 1080p is still viable.
+  begin();
+  outcome[1] = outcome[2] = outcome[3] = MP_UNAVAILABLE;
+  outcome[5] = MP_CASTILIAN;
+  now = .3;
+  tick();
+  now = .5;
+  tick();
+  now = 3;
+  tick();
+  assert(!calls);
+  outcome[4] = MP_CASTILIAN;
+  now = 6;
+  tick();
+  assert(calls == 1 && kept == 4 && !live);
+  // A slow HD candidate that never responds does not cost us the fallback.
+  begin();
+  outcome[1] = outcome[2] = outcome[3] = MP_UNAVAILABLE;
+  outcome[5] = MP_CASTILIAN;
+  now = .3;
+  tick();
+  now = .5;
+  tick();
+  now = 11;
+  tick();
+  assert(calls == 1 && kept == 5 && !live);
   begin();
   best_choose_cancel(F.tok);
   assert(!calls && !live && !kept && !checks.items);

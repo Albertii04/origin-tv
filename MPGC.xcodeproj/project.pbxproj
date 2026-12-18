@@ -443,8 +443,8 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.32.0";
-        CURRENT_PROJECT_VERSION = "432";
+        MARKETING_VERSION = "4.33.0";
+        CURRENT_PROJECT_VERSION = "433";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
@@ -471,8 +471,8 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.32.0";
-        CURRENT_PROJECT_VERSION = "432";
+        MARKETING_VERSION = "4.33.0";
+        CURRENT_PROJECT_VERSION = "433";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
