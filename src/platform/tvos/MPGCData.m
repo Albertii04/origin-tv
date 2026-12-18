@@ -703,7 +703,7 @@ NSArray *MPGCOperatorChannels(NSArray *lists) {
       }
       if (!stations[key])
         stations[key] = @{@"id":[@"ace:" stringByAppendingString:key], @"key":key, @"name":label,
-          @"group":group, @"sport":@YES, @"type":@"tv", @"next":@"Abrir canal · P2P", @"qualities":[NSMutableDictionary dictionary],
+          @"group":group, @"sport":@YES, @"type":@"tv", @"qualities":[NSMutableDictionary dictionary],
           @"tiers":@[[NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet]]};
       NSUInteger tier = [title hasSuffix:@" SD"] ? 2 : priority ? 0 : 1;
       NSString *cid = [line substringWithRange:[v rangeAtIndex:1]].lowercaseString;

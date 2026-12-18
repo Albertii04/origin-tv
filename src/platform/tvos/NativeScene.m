@@ -765,7 +765,7 @@ void mp_program(UIImage *background, NSArray *fields, BOOL focused, float x, flo
     return;
   MPMediaBlock *v = (MPMediaBlock *)part(MPMediaBlock.class, frame(x, y, w, h), gfx_opacity_now());
   v.layer.cornerRadius = 0;
-  [v display:MP_VIEW_PROGRAM parts:fields artwork:background value:focused];
+  [v display:MP_VIEW_PROGRAM parts:fields artwork:background value:focused ? 1.0 + app_hold_progress() : 0];
 }
 void mp_filter_tile(NSString *name, BOOL chosen, BOOL focused, float x, float y, float w, float h) {
   if (!drawing())

@@ -139,7 +139,7 @@ final class MediaBlock: UIView {
                         .minimumScaleFactor(0.72).frame(maxWidth: .infinity, alignment: .leading)
                 case MP_VIEW_OPTION_HEADER: OptionHeading(parts: parts)
                 case MP_VIEW_PLAYBACK_OPTION: PlaybackOption(parts: parts, artwork: image, selected: amount != 0)
-                case MP_VIEW_PROGRAM: GuideTile(parts: parts, background: image, focused: amount != 0)
+                case MP_VIEW_PROGRAM: GuideTile(parts: parts, background: image, focused: amount != 0, hold: max(0, amount - 1))
                 case MP_VIEW_PROFILE: ProfileTile(parts: parts, avatar: image, focus: amount)
                 case MP_VIEW_NOTICE: BrowseNotice(parts: parts, loading: amount > 0)
                 case MP_VIEW_BACKDROP:

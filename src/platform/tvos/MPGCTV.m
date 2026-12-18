@@ -175,7 +175,7 @@ static NSArray *guideFields(NSDictionary *it, BOOL hero, NSUInteger index, NSUIn
     heading = [NSString stringWithFormat:@"%@   ·   %@", it[@"fixture"], time];
   NSString *detail = hero ? ([it[@"description"] length] ? it[@"description"] : it[@"next"] ?: @"")
                           : it[@"station"] ?: it[@"next"] ?: @"Ver canal";
-  if (hero && it[@"aceIDs"]) detail = @"Canal P2P · La disponibilidad depende de la emisión.";
+  if (it[@"aceIDs"]) detail = hero ? @"Mantén pulsado para elegir señal" : @"";
   if (hero && it[@"fixture"])
     detail = [NSString stringWithFormat:@"%@   ·   %@", station, it[@"description"]];
   double duration = it[@"start"] && it[@"end"] ? [it[@"end"] timeIntervalSinceDate:it[@"start"]] : 0;

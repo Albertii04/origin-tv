@@ -2022,7 +2022,7 @@ static void ok_up(void) {
   memset(&okHold, 0, sizeof okHold);
 #if SB_REMOTE_PAD
   if (wasDown && has == 2) {
-    mpgc_release_tile(menu);
+    if (!menu) mpgc_release_tile(0);
     return;
   }
 #endif
@@ -2924,6 +2924,11 @@ void app_tick(float dt) {
     okHold.menu = 1;
     menuGuard = 1;
     orbs_pulse(ORB_HOLD, 1);
+#if SB_REMOTE_PAD
+    // Open while Select is still down. The matching key-up only clears the guard.
+    if (okHold.has == 2)
+      mpgc_release_tile(1);
+#endif
     if (okHold.has == 1 && app_card_menu_hook)
       app_card_menu_hook(&okHold.item);
   }

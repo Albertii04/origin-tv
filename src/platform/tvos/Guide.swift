@@ -4,6 +4,7 @@ struct GuideTile: View {
     let parts: [String]
     let background: UIImage?
     let focused: Bool
+    let hold: Double
     private var hero: Bool { parts[0] == "1" }
     private var playable: Bool { parts[1] != "0" }
     private var accent: Color { parts[2] == "1" ? .mint : Color(red: 0.67, green: 0.79, blue: 1) }
@@ -13,6 +14,9 @@ struct GuideTile: View {
     private var key: String { parts[13] }
     private var channel: Bool { !key.isEmpty && !hero }
     private var championship: String {
+        if key.hasPrefix("movistar-liga-campeones") { return "2" }
+        if key.hasPrefix("hypermotion") { return "107" }
+        if key.hasPrefix("movistar-laliga") || key.hasPrefix("dazn-laliga") { return "15" }
         switch competition {
         case "Copa del Rey": return "80"
         case "Champions": return "2"
@@ -64,6 +68,28 @@ struct GuideTile: View {
         }
         return .mint
     }
+    private var leagueArt: some View {
+        GeometryReader { geo in
+            let side = geo.size.height * (hero ? 1.2 : 1.06)
+            let ball = championship == "2"
+            let x = geo.size.width * (hero ? 0.79 : 0.88)
+            let y = geo.size.height * 0.45
+            RadialGradient(colors: [tint.opacity(0.52), .clear], center: .center,
+                           startRadius: 0, endRadius: side * 0.8)
+                .frame(width: side * 2, height: side * 2).position(x: x, y: y)
+            // The starball occupies the upper half of the Champions League lockup.
+            Color.white.opacity(focused ? 0.26 : 0.18)
+                .frame(width: side, height: side)
+                .mask {
+                    SportsMark(address: "https://a.espncdn.com/i/leaguelogos/soccer/500/\(championship).png", fallback: "")
+                        .frame(width: side, height: side)
+                        .offset(y: ball ? side * 0.25 : 0)
+                        .scaleEffect(ball ? 2 : 1)
+                }
+                .rotationEffect(.degrees(-14))
+                .position(x: x, y: y)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
     private var stadium: some View {
         ZStack {
             Color(red: 0.025, green: 0.045, blue: 0.104)
@@ -78,6 +104,7 @@ struct GuideTile: View {
                         .position(x: w * (0.50 + CGFloat(i) * 0.145), y: h / 2)
                 }
             }
+            if !championship.isEmpty { leagueArt }
             if !competition.isEmpty {
                 HStack(spacing: hero ? 38 : 14) {
                     crest(parts[11], 0)
@@ -119,8 +146,13 @@ struct GuideTile: View {
     private var station: some View {
         VStack(spacing: 4) {
             SportsMark(address: logo, fallback: parts[5]).frame(width: 230, height: 97)
+                .shadow(color: .black.opacity(0.42), radius: 8, y: 4)
             Text(parts[5]).font(.system(size: 22, weight: .bold)).lineLimit(1)
-            Text(focused ? "Mantén pulsado para elegir señal" : parts[6]).font(.system(size: 17)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+            if focused || !parts[6].isEmpty {
+                Text(focused ? "Mantén pulsado para elegir señal" : parts[6])
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
         }.padding(.horizontal, 21)
     }
     @ViewBuilder private var bar: some View {
@@ -175,12 +207,19 @@ struct GuideTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: hero ? 32 : 22, style: .continuous)
         ZStack {
-            if !competition.isEmpty || channel { stadium }
+            if !competition.isEmpty || !key.isEmpty { stadium }
             else if let background { Image(uiImage: background).resizable() }
             if hero { feature }
             else if channel { station }
             else if !competition.isEmpty { match }
             else { programme }
+        }
+        .overlay(alignment: .bottom) {
+            if focused && hold > 0 {
+                ProgressView(value: min(hold, 1)).progressViewStyle(.linear)
+                    .tint(.white).frame(width: hero ? 340 : 215).padding(.bottom, 10)
+                    .accessibilityLabel("Elegir señal")
+            }
         }
         .foregroundStyle(.white)
         .clipShape(shape)
