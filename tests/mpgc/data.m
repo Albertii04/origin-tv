@@ -140,7 +140,11 @@ int main(int argc, char **argv) {
     assert(operators.count == 4);
     assert([operators[0][@"name"] hasSuffix:@"FR"] && [operators[1][@"name"] hasSuffix:@"TR"]);
     assert([operators[2][@"name"] isEqual:@"DAZN F1"] && [operators[2][@"aceIDs"] count] == 2);
+    NSArray *f1IDs = operators[2][@"aceIDs"];
+    assert([operators[2][@"qualities"][f1IDs[0]] isEqual:@"HD"]);
+    assert([operators[2][@"qualities"][f1IDs[1]] isEqual:@"SD"]);
     assert([operators[3][@"name"] isEqual:@"M+ Vamos"]);
+    assert(![operators[3][@"qualities"] count]);
     assert(!MPGCAceIDs(@[ops], keys).count);
 
     NSString *draw = @"<tr class=\"cabeceraTabla\"><td>17/12/2026</td></tr>"

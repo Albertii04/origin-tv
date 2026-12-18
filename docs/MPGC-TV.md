@@ -20,6 +20,12 @@ La app se instala con el identificador `tv.mpgc.app`. Origin conserva sus datos.
 - **Copa del Rey** usa la [programación española](https://www.futbolenlatv.es/competicion/copa-del-rey) para identificar eliminatorias y canales. Solo se muestran cruces con dos equipos y hora confirmada. Se ordenan las competiciones por la hora del primer encuentro disponible. En Copa la ventana de reproducción llega hasta tres horas después del inicio para cubrir prórroga y penaltis. Si se anuncia La 1 o Teledeporte se prioriza el canal en abierto.
 - [TDTChannels](https://www.tdtchannels.com/) aporta la lista pública de canales y la guía XMLTV. Al elegir una emisión se comprueban hasta cuatro manifiestos HTTPS del canal y se entrega al reproductor el que anuncia el mayor ancho de banda. El servidor puede imponer restricciones y una respuesta válida no garantiza la reproducción completa. Usa solo fuentes autorizadas. El uso de P2P puede exponer tu dirección IP a otros participantes.
 
+## Elegir señal en TV en directo
+
+Pulsa el centro del mando para la selección automática. Mantén pulsado el centro al menos 0,55 segundos y suéltalo sobre una tarjeta de la guía o el destacado para abrir el selector de señales. En partidos se comprueba antes la programación cuando está disponible. Si el canal todavía no emite, se muestra el aviso correspondiente.
+
+El menú indica la calidad anunciada en la lista, cuando existe, y el resultado del último intento en esta sesión. «Conectó» significa que se recibieron datos compatibles. La disponibilidad puede cambiar. Elegir un número limita ese intento a una sola señal. La siguiente pulsación corta vuelve al modo automático. La numeración sigue el orden de las fuentes, que puede cambiar al actualizar la lista. Los registros de diagnóstico incluyen el canal o partido, número y resultado, sin guardar enlaces ni identificadores P2P en esas líneas.
+
 ## Actualizaciones y diagnóstico
 
 MPGC.TV para tvOS usa la versión de su propio paquete. No comprueba ni instala publicaciones del proyecto original. La integración de cambios se realiza manualmente en el repositorio. En **Cuenta y sistema → Diagnóstico** se conservan las estadísticas y el control local de registros. El paquete mantiene sus licencias.

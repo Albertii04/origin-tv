@@ -20,3 +20,7 @@ void mpgc_header(void);
 void mpgc_header_focus(int index, int unused);
 int mpgc_header_key(int key);
 void mpgc_profiles(void);
+
+int board_live_hold(void);
+int mpgc_hold_tile(int section, int index);
+void mpgc_release_tile(int menu);

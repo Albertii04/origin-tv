@@ -217,6 +217,15 @@ static double colAt;
 static Board *cur(void) {
   return SCR == SCR_HOME ? &boards[0] : SCR == SCR_DISC ? &boards[discBoard] : SCR == SCR_COL ? &boards[2] : NULL;
 }
+#if SB_REMOTE_PAD
+int board_live_hold(void) {
+  Board *b = cur();
+  if (!b || b->dtype != 5 || b->rowIdx < 0 || b->rowIdx >= b->n)
+    return 0;
+  Row *r = &b->rows[b->rowIdx];
+  return (r->mpRole == MP_CHANNEL || r->mpRole == MP_FEATURE) && mpgc_hold_tile(r->mpSection, r->col);
+}
+#endif
 /* laid out as Home (the billboard, the cinematic rows): Home, and the Shows / Movies tabs in the cinematic layout; the
    other Discover board (phones, the classic layout) keeps its own spotlight */
 static int lay0(const Board *b) {

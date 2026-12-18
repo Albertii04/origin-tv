@@ -703,10 +703,16 @@ NSArray *MPGCOperatorChannels(NSArray *lists) {
       }
       if (!stations[key])
         stations[key] = @{@"id":[@"ace:" stringByAppendingString:key], @"key":key, @"name":label,
-          @"group":group, @"sport":@YES, @"type":@"tv", @"next":@"Abrir canal · P2P",
+          @"group":group, @"sport":@YES, @"type":@"tv", @"next":@"Abrir canal · P2P", @"qualities":[NSMutableDictionary dictionary],
           @"tiers":@[[NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet], [NSMutableOrderedSet orderedSet]]};
       NSUInteger tier = [title hasSuffix:@" SD"] ? 2 : priority ? 0 : 1;
-      [stations[key][@"tiers"][tier] addObject:[line substringWithRange:[v rangeAtIndex:1]].lowercaseString];
+      NSString *cid = [line substringWithRange:[v rangeAtIndex:1]].lowercaseString;
+      [stations[key][@"tiers"][tier] addObject:cid];
+      for (NSString *q in @[@"4K", @"FHD", @"HD", @"SD"])
+        if ([[title componentsSeparatedByString:@" "] containsObject:q]) {
+          stations[key][@"qualities"][cid] = q;
+          break;
+        }
     }
   }
   NSMutableArray *out = [NSMutableArray array];

@@ -2020,6 +2020,12 @@ static void ok_up(void) {
   int wasDown = okHold.down, menu = okHold.menu, has = okHold.has;
   Item it = okHold.item;
   memset(&okHold, 0, sizeof okHold);
+#if SB_REMOTE_PAD
+  if (wasDown && has == 2) {
+    mpgc_release_tile(menu);
+    return;
+  }
+#endif
   if (wasDown && !menu && has) { /* short press = the card's normal action */
     if (screens[SCR] && screens[SCR]->open)
       screens[SCR]->open(&it);
@@ -2742,6 +2748,14 @@ static void key_dispatch(int k, int repeat) {
   if (k == K_OK || (k >= K_LEFT && k <= K_DOWN))
     board_home_keyboard();
 #endif
+#if SB_REMOTE_PAD
+  if (k == K_OK && SCR == SCR_DISC && !okHold.down && board_live_hold()) {
+    okHold.down = 1;
+    okHold.has = 2;
+    okHold.at = NOW;
+    return;
+  }
+#endif
   if (k == K_OK && screens[SCR] && screens[SCR]->focused) {
     const Item *fi = screens[SCR]->focused();
     if (fi) {
@@ -2910,7 +2924,7 @@ void app_tick(float dt) {
     okHold.menu = 1;
     menuGuard = 1;
     orbs_pulse(ORB_HOLD, 1);
-    if (app_card_menu_hook)
+    if (okHold.has == 1 && app_card_menu_hook)
       app_card_menu_hook(&okHold.item);
   }
   timer_tick(&xin, dt);

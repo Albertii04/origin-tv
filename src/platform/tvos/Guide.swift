@@ -120,7 +120,7 @@ struct GuideTile: View {
         VStack(spacing: 4) {
             SportsMark(address: logo, fallback: parts[5]).frame(width: 230, height: 97)
             Text(parts[5]).font(.system(size: 22, weight: .bold)).lineLimit(1)
-            Text(parts[6]).font(.system(size: 17)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+            Text(focused ? "Mantén pulsado para elegir señal" : parts[6]).font(.system(size: 17)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
         }.padding(.horizontal, 21)
     }
     @ViewBuilder private var bar: some View {
