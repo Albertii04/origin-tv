@@ -6930,11 +6930,25 @@ static void on_best_status(const char *t, void *ud) {
   if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess)
     set_status(t);
 }
+static int manual_castilian_fallback(void) {
+#if SB_REMOTE_PAD
+  BestLangs languages = {0};
+  audiolang_langs(P.type, P.vid, &languages);
+  if (!strcmp(languages.pri, "spa")) {
+    toast("No se ha podido confirmar una fuente en castellano. Elige otra manualmente.", 6000, NULL);
+    snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+    close_player(1, 0);
+    return 1;
+  }
+#endif
+  return 0;
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
   bestTok = 0;
   if (!s) {
+    if (manual_castilian_fallback()) return;
     if (r && r->sum[0]) {
       /* "Show the list": no stream in the wanted language: straight to the sources of this title / episode (as after
          a stale link), with the line (r->sum, already translated) as a toast there */
@@ -6957,6 +6971,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {
     bestTok = 0;
+    if (manual_castilian_fallback()) return;
     snprintf(closeVid, sizeof closeVid, "%s", P.vid);
     close_player(1, 0);
     return;
@@ -8018,7 +8033,7 @@ void player_tick(float dt) {
         p2p_cancel();
       P.resolving = 0;
     }
-    fail(noMatch);
+    if (!manual_castilian_fallback()) fail(noMatch);
     return;
   }
   // Once the first frame arrives, normal buffering and seeks are not failures.

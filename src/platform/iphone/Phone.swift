@@ -312,6 +312,7 @@ struct Detail: View {
   @AppStorage("alfa") var alfa = true
   @AppStorage("balandro") var balandro = true
   @State private var advance = false
+  @State private var chooseAfterDismiss = false
   @State private var playNext = false
   var nextVideo: Fields? {
     guard let index = videos.firstIndex(where: { $0.str("id") == episode }) else { return nil }
@@ -443,13 +444,19 @@ struct Detail: View {
         }
       }
     }.fullScreenCover(item: $watch, onDismiss: {
+      if chooseAfterDismiss {
+        chooseAfterDismiss = false
+        sourcePicker = true
+        return
+      }
       guard advance, let video = nextVideo else { return }
       advance = false
       playNext = true
       season = video["season"] as? Int ?? season
       episode = video.str("id")
     }) { request in
-      Watch(request: request, next: nextVideo == nil ? nil : { advance = true })
+      Watch(request: request, next: nextVideo == nil ? nil : { advance = true },
+            chooseSource: { chooseAfterDismiss = true })
     }
   }
   func open(_ options: [Choice], automatic: Bool = false) {

@@ -192,7 +192,7 @@ struct CompatibilityVideo: UIViewRepresentable {
       if result != -1 {
         guard eligible.indices.contains(result) else {
           reason = lang == "es"
-            ? "No se ha encontrado una fuente identificada como castellano. Puedes elegir otra en la ficha."
+            ? "No se ha podido confirmar una fuente disponible en castellano. Puedes elegir otra manualmente."
             : "No se ha encontrado una fuente para el idioma elegido. Puedes elegir otra en la ficha."
           return nil
         }
@@ -442,6 +442,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
 struct Watch: View {
   let request: Playback
   var next: (() -> Void)? = nil
+  var chooseSource: (() -> Void)? = nil
   @EnvironmentObject var library: Library
   @Environment(\.dismiss) var dismiss
   @AppStorage("language") var language = "es"
@@ -474,7 +475,12 @@ struct Watch: View {
           if engine.note == "Reproducción finalizada", let next {
             Button("Siguiente episodio") { next(); dismiss() }.buttonStyle(.borderedProminent)
           }
-          if engine.finished { Button("Reintentar") { retry += 1 }.buttonStyle(.borderedProminent) }
+          if engine.finished {
+            if request.automatic, !request.isLive, let chooseSource {
+              Button("Elegir fuente") { chooseSource(); dismiss() }.buttonStyle(.borderedProminent)
+            }
+            Button("Reintentar") { retry += 1 }.buttonStyle(.bordered)
+          }
         }.padding().background(
           .ultraThinMaterial, in: .rect(cornerRadius: 18))
       }
