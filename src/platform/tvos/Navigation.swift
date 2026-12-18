@@ -36,7 +36,54 @@ private struct MenuState: Equatable {
     var enabled = false
 }
 
+// One movement per physical press. Touchpad momentum arrives as a burst
+// of MoveCommands without press events, so wait for quiet before rearming.
+struct MenuStepGate {
+    private var held = 0
+    private var consumed = false
+    private var lastDirection = 0
+    private var lastTime = -Double.infinity
+
+    mutating func begin(_ direction: Int) {
+        guard held != direction else { return }
+        held = direction
+        consumed = false
+    }
+
+    mutating func end() { held = 0 }
+
+    mutating func accept(_ direction: Int, now: Double) -> Bool {
+        if held != 0 {
+            guard direction == held && !consumed else { return false }
+            consumed = true
+        } else if lastDirection == direction && now - lastTime < 0.34 {
+            lastTime = now
+            return false
+        }
+        lastTime = now
+        lastDirection = direction
+        return true
+    }
+}
+
+// Observe the Siri Remote without consuming Select, Menu or system gestures.
+private final class MenuPressObserver: UIGestureRecognizer {
+    var began: ((Int) -> Void)?
+    var ended: (() -> Void)?
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        for p in presses where p.type == .leftArrow || p.type == .rightArrow {
+            began?(p.type == .leftArrow ? -1 : 1)
+        }
+    }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent) { state = .failed }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent) { state = .failed }
+    override func reset() { ended?(); super.reset() }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+}
+
 private final class NavigationModel: ObservableObject {
+    var gate = MenuStepGate()
     @Published var page: UIView?
     @Published var menu = MenuState()
     var movement: Int = 0
@@ -138,6 +185,7 @@ private struct NavigationBar: View {
         .allowsHitTesting(menu.enabled)
         .disabled(!menu.enabled)
         .onChange(of: menu, initial: true) { old, state in
+            if !state.enabled { model.gate = MenuStepGate() }
             let target = state.enabled ? state.selection : nil
             if state.enabled && (!old.enabled || cursor == nil) { resetFocus(in: scope) }
             if cursor != target && (cursor != nil || target == nil) { cursor = target }
@@ -155,9 +203,11 @@ private struct NavigationBar: View {
             switch direction {
             case .down: model.command?(2, 0)
             case .left, .right:
+                let delta = direction == .left ? -1 : 1
+                guard model.gate.accept(delta, now: ProcessInfo.processInfo.systemUptime) else { return }
                 let items = menu.items.sorted { $0.x < $1.x }
                 guard let i = items.firstIndex(where: { $0.id == (cursor ?? menu.selection) }) else { return }
-                let j = i + (direction == .left ? -1 : 1)
+                let j = i + delta
                 if items.indices.contains(j) { cursor = items[j].id }
             default: break
             }
@@ -222,6 +272,18 @@ final class NavigationController: UIViewController {
         host.view.backgroundColor = .clear
         view.addSubview(host.view)
         host.didMove(toParent: self)
+        let observer = MenuPressObserver(target: nil, action: nil)
+        observer.allowedPressTypes = [UIPress.PressType.leftArrow, .rightArrow].map { NSNumber(value: $0.rawValue) }
+        observer.allowedTouchTypes = []
+        observer.cancelsTouchesInView = false
+        observer.delaysTouchesBegan = false
+        observer.delaysTouchesEnded = false
+        observer.began = { [weak self] direction in
+            guard let self, self.model.menu.enabled else { return }
+            self.model.gate.begin(direction)
+        }
+        observer.ended = { [weak self] in self?.model.gate.end() }
+        host.view.addGestureRecognizer(observer)
     }
 
     @objc func show(_ page: UIView, movement: Int, origin: CGPoint) {

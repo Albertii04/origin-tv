@@ -1,0 +1,14 @@
+#import <UIKit/UIKit.h>
+#import "../tvos/MPGCData.h"
+#import "../../core/sbengine.h"
+const sbe_api *sbe_get(void);
+void *mpgc_ace_start(const char *, const char *);
+int mpgc_ace_status(void *);
+void mpgc_ace_stop(void *);
+@interface PhoneSurface : UIView
+- (void)openURL:(NSURL *)url resume:(double)seconds language:(NSString *)language;
+- (void)command:(NSString *)text;
+- (double)number:(NSString *)key;
+- (NSString *)text:(NSString *)key;
+- (void)stop;
+@end

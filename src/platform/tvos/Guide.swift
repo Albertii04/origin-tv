@@ -31,33 +31,7 @@ struct GuideTile: View {
         default: return ""
         }
     }
-    private var logo: String {
-        let n = String(key.reversed().prefix(while: { $0.isNumber }).reversed())
-        let suffix = n.isEmpty || n == "1" ? "" : "-" + n
-        if key == "Vinx.TV" { return "https://i.ibb.co/TMmFmT4B/vinx-bug.png" }
-        if key == "Futsalmafer.tv" { return "https://graph.facebook.com/futsalmafer.tv/picture?width=200&height=200" }
-        var file = ""
-        if key.hasPrefix("bein") {
-            let digit = key.dropFirst(4).prefix(while: { $0.isNumber })
-            file = digit.isEmpty ? "world-middle-east/bein-sports/bein-sports-mea" : "world-middle-east/bein-sports/bein-sports-\(digit)-hz-mea"
-        } else if key.hasPrefix("DAZN F1") { file = "spain/dazn-f1-es" }
-        else if key.hasPrefix("DAZN") { file = "spain/dazn-\(n)-es" }
-        else if key.hasPrefix("dazn-laliga") { file = "spain/dazn-laliga\(suffix)-es" }
-        else if key.hasPrefix("eventos") { file = "spain/dazn-es" }
-        else if key.hasPrefix("hypermotion") { file = "spain/laliga-tv-hypermotion\(suffix)-es" }
-        else if key.hasPrefix("movistar-liga-") { file = "spain/liga-de-campeones\(n == "2" ? "" : suffix)-por-movistar-plus-es" }
-        else if key.hasPrefix("movistar-laliga") { file = "spain/laliga-tv\(suffix)-por-movistar-plus-es" }
-        else if key.hasPrefix("deportes") { file = "spain/deportes\(suffix)-por-movistar-plus-es" }
-        else if key.hasPrefix("vamos") { file = "spain/vamos-por-movistar-plus-es" }
-        else if key.hasPrefix("plus") { file = "spain/movistar-plus-es" }
-        else {
-            file = ["TDP.TV":"spain/tdp-es", "E3.TV":"spain/esport-3-es", "Horse.TV":"spain/horse-tv-es",
-                    "Nautical_Channel.TV":"spain/nautical-channel-es", "RMTV.TV":"spain/real-madrid-tv-es",
-                    "Top_Barça.TV":"spain/barca-tv-es", "ETBD.TV":"spain/etb-basque-es"][key] ?? ""
-        }
-        return file.isEmpty ? "" : "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/\(file).png"
-    }
-
+    private var logo: String { ChannelLogo(key: key).url }
     private var tint: Color {
         if competition == "Copa del Rey" { return Color(red: 0.94, green: 0.13, blue: 0.24) }
         if competition == "Champions" || key.contains("campeones") { return .blue }
@@ -207,10 +181,12 @@ struct GuideTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: hero ? 32 : 22, style: .continuous)
         ZStack {
-            if !competition.isEmpty || !key.isEmpty { stadium }
+            if channel && ChannelArt.supports(key) {
+                ChannelArt(key: key, name: parts[5], focused: focused)
+            } else if !competition.isEmpty || !key.isEmpty { stadium }
             else if let background { Image(uiImage: background).resizable() }
             if hero { feature }
-            else if channel { station }
+            else if channel { if !ChannelArt.supports(key) { station } }
             else if !competition.isEmpty { match }
             else { programme }
         }
@@ -224,37 +200,5 @@ struct GuideTile: View {
         .foregroundStyle(.white)
         .clipShape(shape)
         .overlay { if focused { shape.strokeBorder(.white, lineWidth: 6) } }
-    }
-}
-
-private struct SportsMark: View {
-    let address: String
-    let fallback: String
-    private static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 12 * 1024 * 1024
-        return cache
-    }()
-    @State private var loaded: (String, UIImage)?
-    var body: some View {
-        Group {
-            if let image = loaded, image.0 == address {
-                Image(uiImage: image.1).resizable().scaledToFit()
-            } else {
-                Text(fallback).font(.system(size: 25, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
-            }
-        }
-        .task(id: address) {
-            guard let url = URL(string: address), url.scheme == "https",
-                  ["a.espncdn.com","assets.laliga.com","img.uefa.com","static.futbolenlatv.com","raw.githubusercontent.com","i.ibb.co","graph.facebook.com"].contains(url.host ?? "") else { return }
-            if let cached = Self.images.object(forKey: address as NSString) { loaded = (address, cached); return }
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2500000,
-                  let photo = UIImage(data: data), !Task.isCancelled else { return }
-            let image = photo.preparingThumbnail(of: CGSize(width: 360, height: 360)) ?? photo
-            Self.images.setObject(image, forKey: address as NSString, cost: Int(image.size.width * image.size.height * 4))
-            loaded = (address, image)
-        }
-        .accessibilityHidden(true)
     }
 }

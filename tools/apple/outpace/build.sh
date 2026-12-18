@@ -22,8 +22,13 @@ for file in crates/{ace-engine,ace-swarm}/src/lib.rs; do
 ' "$file"
 done
 export CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$dest/target" TVOS_DEPLOYMENT_TARGET=17.0
-export SDKROOT="$(xcrun --sdk appletvos --show-sdk-path)"
+case "${MPGC_APPLE_PLATFORM:-tvos}" in
+  tvos) sdk=appletvos; target=aarch64-apple-tvos ;;
+  ios) sdk=iphoneos; target=aarch64-apple-ios; export IPHONEOS_DEPLOYMENT_TARGET=17.0 ;;
+  *) echo "Unsupported Apple platform" >&2; exit 1 ;;
+esac
+export SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)"
 RUSTC_BOOTSTRAP=1 cargo +"${RUST_TOOLCHAIN:-1.93.0}" rustc -j4 --release --locked \
-  --target aarch64-apple-tvos -Zbuild-std=std,panic_unwind -p ace-engine --lib --crate-type staticlib
-cp "$CARGO_TARGET_DIR/aarch64-apple-tvos/release/libace_engine.a" "$dest/"
+  --target "$target" -Zbuild-std=std,panic_unwind -p ace-engine --lib --crate-type staticlib
+cp "$CARGO_TARGET_DIR/$target/release/libace_engine.a" "$dest/"
 cp LICENSE "$dest/Outpace-LICENSE"

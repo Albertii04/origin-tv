@@ -59,3 +59,24 @@ int main(void) {
 C
 } | xcrun clang -Wall -Werror -x c -std=c11 -o build/mpgc-navigation -
 build/mpgc-navigation
+
+# Physical presses, held repeat bursts, touch momentum and reversals.
+sed -n '/^struct MenuStepGate {/,/^}/p' src/platform/tvos/Navigation.swift > build/mpgc-menu.swift
+cat >> build/mpgc-menu.swift <<'SWIFT'
+var gate = MenuStepGate()
+gate.begin(1)
+assert(gate.accept(1, now: 0))
+for i in 1...40 {
+    gate.begin(1)
+    assert(!gate.accept(1, now: Double(i) / 10))
+}
+gate.end()
+gate.begin(1)
+assert(gate.accept(1, now: 4.01))
+gate.end()
+assert(gate.accept(-1, now: 4.02))
+assert(!gate.accept(-1, now: 4.27))
+assert(!gate.accept(-1, now: 4.47))
+assert(gate.accept(-1, now: 4.85))
+SWIFT
+xcrun swift build/mpgc-menu.swift
