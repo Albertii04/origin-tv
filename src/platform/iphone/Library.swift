@@ -99,17 +99,27 @@ enum Service {
     let data = await json("\(host)/catalog/\(type)/\(category)\(extra).json")
     return data.list("metas").compactMap(Film.init)
   }
-  static func platform(_ code: String, type: String, query: String, history: [String]) async
-    -> [Shelf]
-  {
-    let path =
+  static func platformData(_ code: String, _ type: String) async -> Data? {
+    guard platforms.contains(code), ["series", "movie"].contains(type) else { return nil }
+    return try? await fetch(
       "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/catalog/\(type)/\(code).json"
-    guard let data = try? await fetch(path) else { return [] }
+    )
+  }
+  static func platformSections(
+    _ data: Data?, type: String, query: String, history: [String], genre: String = "",
+    order: String = ""
+  ) -> [Shelf] {
+    guard let data else { return [] }
     let items = MPGCTitles(data, type)
     let filtered = MPGCFilter(items, query, nil, nil)
     let format = type == "movie" ? "Películas" : "Series"
-    let list = MPGCSections(filtered, format, nil, nil, Set(history)) as? [Fields] ?? []
+    let list = MPGCSections(filtered, format, genre, order, Set(history)) as? [Fields] ?? []
     return list.map { Shelf(name: $0.str("name"), films: $0.list("items").compactMap(Film.init)) }
+  }
+  static func platform(_ code: String, type: String, query: String, history: [String]) async
+    -> [Shelf]
+  {
+    platformSections(await platformData(code, type), type: type, query: query, history: history)
   }
   static func streams(
     _ film: Film, _ episode: String, _ addons: [String], _ mask: Int, _ lang: String
@@ -170,7 +180,87 @@ enum SessionKey {
   @Published var history = [Film]()
   @Published var message = ""
   private var namespace = UserDefaults.standard.string(forKey: "namespace") ?? "account"
-  var account: String { signedIn ? namespace : "guest" }
+  struct Profile: Codable, Identifiable {
+    var id: String
+    var name: String
+    var tint: Int
+  }
+  @Published var profiles = [Profile]()
+  @Published var active = "main"
+  var root: String { signedIn ? namespace : "guest" }
+  var account: String { active == "main" ? root : root + "." + active }
+  var profileName: String { profiles.first { $0.id == active }?.name ?? "Principal" }
+  func loadProfiles() {
+    profiles =
+      (try? JSONDecoder().decode(
+        [Profile].self, from: UserDefaults.standard.data(forKey: root + ".profiles") ?? Data()))
+      ?? [Profile(id: "main", name: "Principal", tint: 0)]
+    let saved = UserDefaults.standard.string(forKey: root + ".active")
+    active = profiles.first { $0.id == saved }?.id ?? "main"
+    restore()
+  }
+  func select(_ id: String) {
+    guard profiles.contains(where: { $0.id == id }) else { return }
+    active = id
+    UserDefaults.standard.set(id, forKey: root + ".active")
+    restore()
+  }
+  func saveProfile(_ name: String, _ id: String?, _ tint: Int) {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    if let i = profiles.firstIndex(where: { $0.id == id }) {
+      profiles[i].name = clean
+      profiles[i].tint = tint
+    } else if profiles.count < 6 {
+      profiles.append(Profile(id: UUID().uuidString, name: clean, tint: tint))
+    }
+    UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: root + ".profiles")
+  }
+  private var remote = [String: Fields]()
+  private var syncWrites: Task<Void, Never>?
+  func push(_ film: Film, offset: Double? = nil, duration: Double = 0, episode: String = "") {
+    guard active == "main", signedIn, let token = SessionKey.read(),
+      UserDefaults.standard.bool(forKey: "writeSync")
+    else { return }
+    let iso = ISO8601DateFormatter().string(from: Date())
+    var item =
+      remote[film.id] ?? [
+        "_id": film.id, "_ctime": iso, "posterShape": "poster", "year": film.year, "logo": "",
+        "temp": true, "removed": true,
+      ]
+    item["name"] = film.name
+    item["poster"] = film.poster
+    item["type"] = film.type
+    item["background"] = film.background
+    item["_mtime"] = iso
+    var state =
+      item["state"] as? Fields ?? [
+        "lastWatched": iso, "duration": 0, "timeWatched": 0, "timeOffset": 0,
+        "overallTimeWatched": 0, "timesWatched": 0, "flaggedWatched": 0, "video_id": "",
+        "watched": "", "noNotif": false,
+      ]
+    if let offset {
+      state["lastWatched"] = iso
+      state["video_id"] = episode
+      state["timeOffset"] = Int(max(0, offset) * 1000)
+      state["duration"] = Int(max(0, duration) * 1000)
+    } else {
+      item["removed"] = !films.contains(where: { $0.id == film.id })
+      item["temp"] = false
+    }
+    item["state"] = state
+    remote[film.id] = item
+    let previous = syncWrites
+    syncWrites = Task {
+      await previous?.value
+      guard token == SessionKey.read() else { return }
+      let response = await Service.call(
+        "datastorePut", ["authKey": token, "collection": "libraryItem", "changes": [item]])
+      if response["error"] != nil || response.isEmpty {
+        self.message = "Cambio guardado en el dispositivo. Error al sincronizar con Stremio."
+      }
+    }
+  }
   func restore() {
     let read = { (key: String) -> [Film] in
       guard let d = UserDefaults.standard.data(forKey: self.account + key) else { return [] }
@@ -190,6 +280,7 @@ enum SessionKey {
       films.insert(film, at: 0)
     }
     persist()
+    push(film)
   }
   func played(_ film: Film, _ episode: String) {
     history.removeAll { $0.id == film.id }
@@ -208,7 +299,7 @@ enum SessionKey {
     UserDefaults.standard.set(namespace, forKey: "namespace")
     SessionKey.save(key)
     signedIn = true
-    restore()
+    loadProfiles()
     await sync()
   }
   func sync() async {
@@ -229,16 +320,28 @@ enum SessionKey {
       else { return nil }
       return String(u.dropLast(14))
     }
+    guard active == "main" else { return }
     let r = await Service.call(
       "datastoreGet", ["authKey": key, "collection": "libraryItem", "all": true, "ids": []])
-    guard key == SessionKey.read() else { return }
-    for item in r.list("result") where item["removed"] as? Bool != true {
+    guard key == SessionKey.read(), active == "main" else { return }
+    for item in r.list("result") {
+      remote[item.str("_id")] = item
       guard let film = Film(item) else { continue }
-      if !films.contains(where: { $0.id == film.id }) { films.append(film) }
+      if item["removed"] as? Bool != true && !films.contains(where: { $0.id == film.id }) {
+        films.append(film)
+      }
       if let state = item["state"] as? Fields, let ms = state["timeOffset"] as? Double, ms > 0 {
         let video = state.str("video_id").isEmpty ? film.id : state.str("video_id")
-        if !history.contains(where: { $0.id == film.id }) {
+        let last =
+          ISO8601DateFormatter().date(
+            from: state.str("lastWatched").replacingOccurrences(
+              of: #"\.\d+Z$"#, with: "Z", options: .regularExpression))?.timeIntervalSince1970 ?? 0
+        if !history.contains(where: { $0.id == film.id })
+          || last > UserDefaults.standard.double(forKey: account + film.id + ".updated")
+        {
+          history.removeAll { $0.id == film.id }
           history.append(film)
+          UserDefaults.standard.set(last, forKey: account + film.id + ".updated")
           UserDefaults.standard.set(video, forKey: account + film.id + ".episode")
           UserDefaults.standard.set(ms / 1000, forKey: account + video + ".time")
         }
@@ -252,6 +355,28 @@ enum SessionKey {
     addons = []
     signedIn = false
     message = ""
-    restore()
+    remote = [:]
+    loadProfiles()
+  }
+}
+
+enum PhoneFile {
+  static func select(paths: [String], sizes: [UInt64], specified: Int?, episode: String) -> Int? {
+    guard paths.count == sizes.count else { return nil }
+    let videos = paths.indices.filter { i in
+      let file = paths[i].lowercased()
+      return ["mp4", "m4v", "mov", "mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv"]
+        .contains((file as NSString).pathExtension)
+        && (paths.count == 1 || (!file.contains("sample.") && !file.contains("trailer.")))
+    }
+    if let specified, specified >= 0, videos.contains(specified) { return specified }
+    let parts = episode.split(separator: ":")
+    if parts.count >= 3, let season = Int(parts[parts.count - 2]), let ep = Int(parts.last!),
+      videos.count > 1
+    {
+      let pattern = "(?i)(?:s0*\(season)[ ._-]*e0*\(ep)|(?<![0-9])0*\(season)x0*\(ep))(?![0-9])"
+      return videos.first { paths[$0].range(of: pattern, options: .regularExpression) != nil }
+    }
+    return videos.max { sizes[$0] < sizes[$1] }
   }
 }

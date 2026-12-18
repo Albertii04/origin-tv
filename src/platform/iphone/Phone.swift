@@ -18,7 +18,7 @@ import SwiftUI
         }
       }.environmentObject(library).preferredColorScheme(.dark).tint(.mint)
         .task {
-          library.restore()
+          library.loadProfiles()
           await library.sync()
         }
     }
@@ -39,9 +39,35 @@ struct Art: View {
     }
   }
 }
+struct PlatformBadge: View {
+  let code: String
+  private var logo: UIImage? {
+    guard let path = Bundle.main.path(forResource: code, ofType: "png") else { return nil }
+    return UIImage(contentsOfFile: path)
+  }
+  var body: some View {
+    RoundedRectangle(cornerRadius: 9)
+      .fill((code == "dnp" ? Color.teal : code == "hbm" ? Color.indigo : Color(white: 0.09)).gradient)
+      .aspectRatio(5 / 3, contentMode: .fit)
+      .overlay {
+        if let logo {
+          Image(uiImage: logo).renderingMode(.original).resizable().scaledToFit().padding(6)
+        } else {
+          Text(Service.platforms.firstIndex(of: code).map { Service.names[$0] } ?? code)
+            .font(.caption2.bold()).minimumScaleFactor(0.55).lineLimit(1)
+        }
+      }
+  }
+}
 struct Browse: View {
   @EnvironmentObject var library: Library
-  var group = "Inicio"
+  @State var group = "Inicio"
+  @State var genre = ""
+  @State var order = "Popularidad"
+  @State var genres = [String]()
+  @State var savedMovies: Data?
+  @State var savedShows: Data?
+  @State var cachedCode = ""
   @State var query = ""
   @State var rows = [Shelf]()
   @State var category = "Todo"
@@ -54,7 +80,7 @@ struct Browse: View {
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 22) {
-        if group == "Inicio" && query.isEmpty {
+        if (group == "Inicio" || provider) && query.isEmpty {
           if let first = rows.first?.films.first {
             NavigationLink {
               Detail(film: first)
@@ -68,16 +94,39 @@ struct Browse: View {
               }.frame(height: 230).clipShape(.rect(cornerRadius: 22))
             }.buttonStyle(.plain)
           }
-          HStack(spacing: 8) {
-            ForEach(Service.platforms.indices, id: \.self) { i in
-              NavigationLink {
-                Browse(group: Service.platforms[i])
-              } label: {
-                Image(Service.platforms[i]).resizable().aspectRatio(5 / 3, contentMode: .fit)
-                  .clipShape(.rect(cornerRadius: 8)).accessibilityLabel(Service.names[i])
+          if !provider {
+            HStack(spacing: 8) {
+              ForEach(Service.platforms.indices, id: \.self) { i in
+                NavigationLink {
+                  Browse(group: Service.platforms[i])
+                } label: {
+                  PlatformBadge(code: Service.platforms[i])
+                    .clipShape(.rect(cornerRadius: 8)).accessibilityLabel(Service.names[i])
+                }
               }
             }
           }
+        }
+        if provider {
+          HStack {
+            Menu {
+              Picker("Género", selection: $genre) {
+                Text("Todos").tag("")
+                ForEach(genres, id: \.self) { Text($0).tag($0) }
+              }
+            } label: {
+              Label(
+                genre.isEmpty ? "Géneros" : genre, systemImage: "line.3.horizontal.decrease.circle")
+            }
+            Spacer()
+            Menu {
+              Picker("Ordenar", selection: $order) {
+                ForEach(["Popularidad", "Estreno", "Valoración", "Título"], id: \.self) { Text($0) }
+              }
+            } label: {
+              Label(order, systemImage: "arrow.up.arrow.down")
+            }
+          }.font(.subheadline)
         }
         if group != "Mi lista" {
           Picker("Categoría", selection: $category) {
@@ -111,13 +160,52 @@ struct Browse: View {
           ForEach(rows) { row in rail(row) }
         }
       }.padding(.horizontal, 16).padding(.bottom, 40)
-    }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    }.navigationTitle(provider ? "" : title).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if provider {
+          ToolbarItem(placement: .principal) {
+            Menu {
+              ForEach(Service.platforms.indices, id: \.self) { i in
+                Button(Service.names[i]) {
+                  query = ""
+                  category = "Todo"
+                  genre = ""
+                  order = "Popularidad"
+                  rows = []
+                  group = Service.platforms[i]
+                }
+              }
+            } label: {
+              HStack {
+                PlatformBadge(code: group).frame(width: 60, height: 36)
+                Text(title).font(.headline).foregroundStyle(.primary)
+                Image(systemName: "chevron.down").font(.caption)
+              }
+            }.accessibilityLabel("Cambiar plataforma. " + title)
+          }
+        } else if group == "Inicio" {
+          ToolbarItem(placement: .topBarLeading) {
+            Menu {
+              ForEach(library.profiles) { profile in
+                Button(profile.name) { library.select(profile.id) }
+              }
+            } label: {
+              Image(systemName: "person.crop.circle.fill")
+            }.accessibilityLabel("Perfil " + library.profileName)
+          }
+        }
+      }
       .searchable(
         text: $query,
-        placement: .navigationBarDrawer(displayMode: group == "Buscar" ? .always : .automatic),
+        placement: .navigationBarDrawer(
+          displayMode: group == "Buscar" || provider ? .always : .automatic),
         prompt: "Buscar en " + title
       )
-      .task(id: query + category) { await load() }.refreshable { await load() }
+      .task(id: [query, category, group, genre, order, library.active]) { await load() }.refreshable
+    {
+      cachedCode = ""
+      await load()
+    }
   }
   @ViewBuilder func rail(_ row: Shelf) -> some View {
     if !row.films.isEmpty {
@@ -153,10 +241,23 @@ struct Browse: View {
     if provider {
       let recent = library.history.map(\.id)
       let code = group
-      async let movies = Service.platform(code, type: "movie", query: search, history: recent)
-      async let series = Service.platform(code, type: "series", query: search, history: recent)
-      let left = await movies
-      let right = await series
+      if cachedCode != code {
+        async let m = Service.platformData(code, "movie")
+        async let t = Service.platformData(code, "series")
+        let pair = await (m, t)
+        guard !Task.isCancelled, code == group else { return }
+        savedMovies = pair.0
+        savedShows = pair.1
+        if pair.0 != nil && pair.1 != nil { cachedCode = code }
+        let items = [pair.0, pair.1].compactMap { $0 }.flatMap {
+          MPGCTitles($0, "movie") as? [Fields] ?? []
+        }
+        genres = Set(items.flatMap { $0["genres"] as? [String] ?? [] }).sorted()
+      }
+      let left = Service.platformSections(
+        savedMovies, type: "movie", query: search, history: recent, genre: genre, order: order)
+      let right = Service.platformSections(
+        savedShows, type: "series", query: search, history: recent, genre: genre, order: order)
       guard !Task.isCancelled else { return }
       var output = [Shelf]()
       for n in 0..<max(left.count, right.count) {
@@ -207,11 +308,20 @@ struct Detail: View {
   @State private var episode = ""
   @State private var season = 1
   @State private var choices = [Choice]()
+  @State private var sourcePicker = false
+  @State private var revision = 0
+  @AppStorage("automatic") private var automatic = true
   @State private var loading = true
   @State private var watch: Playback?
   @AppStorage("language") var language = "es"
   @AppStorage("alfa") var alfa = true
   @AppStorage("balandro") var balandro = true
+  @State private var advance = false
+  @State private var playNext = false
+  var nextVideo: Fields? {
+    guard let index = videos.firstIndex(where: { $0.str("id") == episode }) else { return nil }
+    return videos.dropFirst(index + 1).first { ($0["season"] as? Int ?? 0) > 0 }
+  }
   var videos: [Fields] {
     meta.list("videos").filter { $0["season"] is Int && !$0.str("id").isEmpty }
   }
@@ -230,7 +340,7 @@ struct Detail: View {
           ).foregroundStyle(.secondary)
           HStack {
             Button {
-              open(choices)
+              if automatic { open(choices) } else { sourcePicker = true }
             } label: {
               Label(
                 UserDefaults.standard.double(forKey: library.account + episode + ".time") > 0
@@ -247,6 +357,11 @@ struct Detail: View {
           }.controlSize(.large)
           Text(meta.str("description").isEmpty ? film.synopsis : meta.str("description")).font(
             .callout)
+          if let id = (meta.list("trailerStreams") + meta.list("trailers")).map({ $0.str("ytId") })
+            .first(where: { $0.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil }),
+            let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+            Link(destination: url) { Label("Tráiler en YouTube", systemImage: "play.rectangle") }
+          }
           if !seasons.isEmpty {
             Picker("Temporada", selection: $season) {
               ForEach(seasons, id: \.self) { Text("Temporada \($0)").tag($0) }
@@ -265,7 +380,19 @@ struct Detail: View {
               }
             }
           }
-          Text("Fuentes").font(.headline)
+          HStack {
+            Text("Fuentes").font(.headline)
+            Spacer()
+            Picker("Idioma", selection: $language) {
+              Text("Castellano").tag("es")
+              Text("Inglés").tag("en")
+            }
+            Button {
+              revision += 1
+            } label: {
+              Image(systemName: "arrow.clockwise")
+            }.accessibilityLabel("Actualizar fuentes")
+          }
           if loading {
             ProgressView("Buscando fuentes…")
           } else if choices.isEmpty {
@@ -285,6 +412,7 @@ struct Detail: View {
         }.padding(.horizontal)
       }
     }.task {
+      guard episode.isEmpty else { return }
       let r = await Service.json(Service.base + "/meta/" + film.type + "/" + film.id + ".json")
       meta = r["meta"] as? Fields ?? [:]
       let previous = UserDefaults.standard.string(forKey: library.account + film.id + ".episode")
@@ -293,7 +421,17 @@ struct Detail: View {
         ?? videos.first
       season = v?["season"] as? Int ?? 1
       episode = v?.str("id") ?? film.id
-    }.task(id: episode + library.addons.joined()) {
+    }.sheet(isPresented: $sourcePicker) {
+      NavigationStack {
+        List(choices) { choice in
+          Button(choice.label.isEmpty ? "Directo" : choice.label) {
+            sourcePicker = false
+            open([choice])
+          }
+        }
+        .navigationTitle("Elegir fuente").toolbar { Button("Cancelar") { sourcePicker = false } }
+      }.presentationDetents([.medium, .large])
+    }.task(id: [episode, library.addons.joined(), language, String(revision)]) {
       guard !episode.isEmpty else { return }
       choices = []
       loading = true
@@ -302,8 +440,22 @@ struct Detail: View {
       if !Task.isCancelled {
         choices = values
         loading = false
+        if playNext {
+          playNext = false
+          if !values.isEmpty {
+            if automatic { open(values) } else { sourcePicker = true }
+          }
+        }
       }
-    }.fullScreenCover(item: $watch) { Watch(request: $0) }
+    }.fullScreenCover(item: $watch, onDismiss: {
+      guard advance, let video = nextVideo else { return }
+      advance = false
+      playNext = true
+      season = video["season"] as? Int ?? season
+      episode = video.str("id")
+    }) { request in
+      Watch(request: request, next: nextVideo == nil ? nil : { advance = true })
+    }
   }
   func open(_ options: [Choice]) {
     watch = Playback(name: film.name, choices: options, film: film, episode: episode)
@@ -317,11 +469,57 @@ struct Account: View {
   @State var email = ""
   @State var password = ""
   @State var busy = false
+  @AppStorage("writeSync") var writeSync = false
+  @AppStorage("subtitle") var subtitle = "off"
+  @AppStorage("automatic") var automatic = true
+  @State var profileName = ""
+  @State var editing = false
+  @State var editID: String?
   var body: some View {
     Form {
+      Section("Perfiles") {
+        ForEach(library.profiles) { profile in
+          HStack {
+            Button {
+              library.select(profile.id)
+            } label: {
+              HStack {
+                Image(systemName: "person.crop.circle.fill").foregroundStyle(
+                  [Color.mint, .orange, .purple, .blue, .pink, .yellow][profile.tint % 6])
+                Text(profile.name).foregroundStyle(.primary)
+                Spacer()
+                if profile.id == library.active { Image(systemName: "checkmark") }
+              }
+            }.buttonStyle(.borderless)
+            Button {
+              editID = profile.id
+              profileName = profile.name
+              editing = true
+            } label: {
+              Image(systemName: "pencil")
+            }.buttonStyle(.borderless).accessibilityLabel("Editar perfil")
+          }
+        }
+        if library.profiles.count < 6 {
+          Button("Añadir perfil") {
+            editID = nil
+            profileName = ""
+            editing = true
+          }
+        }
+      }.alert("Nombre del perfil", isPresented: $editing) {
+        TextField("Nombre", text: $profileName)
+        Button("Guardar") {
+          library.saveProfile(
+            profileName, editID,
+            library.profiles.first { $0.id == editID }?.tint ?? library.profiles.count)
+        }
+        Button("Cancelar", role: .cancel) {}
+      }
       Section("Stremio") {
         if library.signedIn {
           Text("\(library.addons.count) complementos de reproducción")
+          Toggle("Sincronizar lista y progreso del perfil principal", isOn: $writeSync)
           Button("Actualizar biblioteca") { Task { await library.sync() } }
           Button("Cerrar sesión", role: .destructive) { library.logout() }
         } else {
@@ -344,14 +542,21 @@ struct Account: View {
           Text("Castellano").tag("es")
           Text("Inglés").tag("en")
         }
+        Picker("Subtítulos", selection: $subtitle) {
+          Text("Desactivados").tag("off")
+          Text("Castellano").tag("es")
+          Text("Inglés").tag("en")
+        }
+        Toggle("Elegir fuente automáticamente", isOn: $automatic)
         Toggle("Balandro", isOn: $balandro)
         Toggle("Alfa", isOn: $alfa)
         Text("En P2P otros participantes pueden ver tu dirección IP.").font(.footnote)
           .foregroundStyle(.secondary)
       }
       Section("MPGC.TV") {
-        Text("iPhone · 4.27")
-        Text("Los cambios en Mi lista y el progreso se guardan en este iPhone.").font(.footnote)
+        Text("iPhone · 4.28")
+        Text("Los perfiles secundarios guardan su lista y progreso solo en este iPhone.").font(
+          .footnote)
       }
     }.navigationTitle("Ajustes")
   }

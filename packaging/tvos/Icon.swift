@@ -8,10 +8,16 @@ func color(_ hex: Int, _ alpha: Double = 1) -> CGColor {
 func gradient(_ colors: [CGColor]) -> CGGradient {
     CGGradient(colorsSpace: rgb, colors: colors as CFArray, locations: nil)!
 }
-for (label,w,h) in [("Large",1280,768),("Small",400,240)] {
-    for layer in ["Back","Front","Preview"] {
+let mobile = CommandLine.arguments.contains("--iphone")
+let output = mobile ? [("iPhone",1024,1024),("60x60@2x",120,120),("60x60@3x",180,180)] : [("Large",1280,768),("Small",400,240)]
+for (label,w,h) in output {
+    for layer in mobile ? ["Preview"] : ["Back","Front","Preview"] {
         let c = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:rgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.scaleBy(x:CGFloat(w)/1280,y:CGFloat(h)/768)
+        if mobile {
+            let scale=CGFloat(w)/704
+            c.scaleBy(x:scale,y:scale)
+            c.translateBy(x:-301,y:-32)
+        } else { c.scaleBy(x:CGFloat(w)/1280,y:CGFloat(h)/768) }
         if layer != "Front" {
             c.drawLinearGradient(gradient([color(0x282b30),color(0x0c0d10),color(0x050506)]),
                                  start:CGPoint(x:460,y:768),end:CGPoint(x:790,y:0),
@@ -44,7 +50,7 @@ for (label,w,h) in [("Large",1280,768),("Small",400,240)] {
                                  start:CGPoint(x:640,y:540),end:CGPoint(x:640,y:140),
                                  options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
         }
-        let url = layer=="Preview" ? URL(fileURLWithPath:"packaging/tvos/MPGC-\(label).png") : catalog.appendingPathComponent("App Icon - \(label).imagestack/\(layer).imagestacklayer/Content.imageset/\(layer.lowercased()).png")
+        let url = mobile ? URL(fileURLWithPath:"packaging/iphone/AppIcon\(label).png") : layer=="Preview" ? URL(fileURLWithPath:"packaging/tvos/MPGC-\(label).png") : catalog.appendingPathComponent("App Icon - \(label).imagestack/\(layer).imagestacklayer/Content.imageset/\(layer.lowercased()).png")
         try! NSBitmapImageRep(cgImage:c.makeImage()!).representation(using:.png,properties:[:])!.write(to:url)
     }
 }

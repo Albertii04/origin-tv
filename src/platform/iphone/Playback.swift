@@ -24,9 +24,19 @@ struct CompatibilityVideo: UIViewRepresentable {
   @Published var paused = false
   @Published var tracks = [(Int, String, String)]()
   var ace: UnsafeMutableRawPointer?
-  var torrent = ""
-  var started = false
-  var fallback = false
+  private var opened = Set<String>()
+  private var started = false
+  private var engineFailed = false
+  private var formats = [String: String]()
+  private var reason = ""
+  @Published var finished = false
+  @Published var audioID = "auto"
+  @Published var subtitleID = "no"
+
+  func releaseTorrents() {
+    for id in opened { sbe_get().pointee.remove(id) }
+    opened.removeAll()
+  }
   func close() {
     native?.pause()
     native = nil
@@ -36,10 +46,9 @@ struct CompatibilityVideo: UIViewRepresentable {
       mpgc_ace_stop(ace)
       self.ace = nil
     }
-    if !torrent.isEmpty {
-      sbe_get().pointee.remove(torrent)
-      torrent = ""
-    }
+    releaseTorrents()
+    formats.removeAll()
+
     time = 0
     duration = 0
     paused = false
@@ -74,74 +83,239 @@ struct CompatibilityVideo: UIViewRepresentable {
     }
     return nil
   }
-  func resolve(_ c: Choice) async throws -> URL? {
+  // The shared engine uses NUVIO_ENGINE_UPLOAD_LIMITED, which rejects a zero cap.
+  func startEngine() throws {
+    if started || engineFailed { return }
+    let base = URL.cachesDirectory.appending(path: "MPGC")
+    let files = base.appending(path: "video")
+    try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+    let result = sbe_get().pointee.start(
+      base.path, files.path, 600 * 1024 * 1024, 256 * 1024, 32 * 1024 * 1024, 8 * 1024 * 1024)
+    started = result == 0
+    engineFailed = !started
+    if !started { reason = "No se ha podido iniciar el motor P2P (\(result))." }
+  }
+  func resolve(_ c: Choice, episode: String) async throws -> URL? {
+    try Task.checkCancellation()
     if c.hash.isEmpty { return URL(string: c.address) }
+    try startEngine()
+    guard started else { return nil }
     let api = sbe_get().pointee
-    if !started {
-      let base = URL.cachesDirectory.appending(path: "MPGC")
-      let files = base.appending(path: "video")
-      try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
-      guard
-        api.start(base.path, files.path, 600 * 1024 * 1024, 0, 32 * 1024 * 1024, 8 * 1024 * 1024)
-          == 0
-      else { return nil }
-      started = true
-    }
     var magnet = "magnet:?xt=urn:btih:" + c.hash
-    for t in c.trackers {
-      magnet += "&tr=" + (t.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+    for tracker in c.trackers {
+      magnet +=
+        "&tr=" + (tracker.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
     }
-    guard api.open(magnet, c.hash) == 0 else { return nil }
-    torrent = c.hash
-    var index = c.index
-    for _ in 0..<90 {
+    guard api.open(magnet, c.hash) == 0 else {
+      reason = "El motor no pudo abrir el torrent."
+      return nil
+    }
+    opened.insert(c.hash)
+    var selected: UInt32?
+    var files = [sbe_file](repeating: sbe_file(), count: 256)
+    for tick in 0..<120 {
       try await Task.sleep(for: .milliseconds(300))
-      if index == nil {
-        var files = [sbe_file](repeating: sbe_file(), count: 512)
-        let n = api.files(c.hash, &files, 512)
-        if n == -2 { return nil }
-        if n <= 0 { continue }
-        index = files.prefix(Int(n)).indices.max { files[$0].size < files[$1].size }
+      if tick % 3 == 0 {
+        var stats = sbe_stats()
+        _ = api.stats(&stats)
+        note =
+          selected == nil
+          ? "Buscando pares · \(stats.peers) conectados"
+          : "Cargando vídeo · \(stats.down_bps/1024) KiB/s"
       }
-      guard let index, let file = UInt32(exactly: index) else { return nil }
+      if selected == nil {
+        var count = api.files(c.hash, &files, Int32(files.count))
+        if count == -2 {
+          reason = "No se pudieron leer los datos del torrent."
+          return nil
+        }
+        if count <= 0 { continue }
+        if count > files.count {
+          files = [sbe_file](repeating: sbe_file(), count: min(Int(count), 8192))
+          count = api.files(c.hash, &files, Int32(files.count))
+          if count <= 0 { continue }
+        }
+        let paths = files.prefix(Int(count)).map { file -> String in
+          var path = file.path
+          return withUnsafeBytes(of: &path) {
+            String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
+          }
+        }
+        let idx = PhoneFile.select(
+          paths: paths, sizes: files.prefix(Int(count)).map { $0.size }, specified: c.index,
+          episode: episode)
+        guard let idx else {
+          reason = "La fuente no contiene el episodio o vídeo solicitado."
+          return nil
+        }
+        selected = UInt32(idx)
+        formats[c.id] = (paths[idx] as NSString).pathExtension.lowercased()
+      }
+      guard let selected else { continue }
       var url = [CChar](repeating: 0, count: 2048)
-      let result = api.stream(c.hash, file, &url, 2048)
-      if result < 0 { return nil }
-      if result == 1 { return URL(string: String(cString: url)) }
+      let r = api.stream(c.hash, selected, &url, 2048)
+      if r < 0 {
+        reason = "No se pudo preparar el archivo."
+        return nil
+      }
+      if r == 1 { return URL(string: String(cString: url)) }
+    }
+    reason = "Se agotó el tiempo de espera del torrent sin recibir el vídeo."
+    return nil
+  }
+  // Probe at most four sources at once. A local HTTP endpoint alone is not
+  // evidence that the peer has delivered a playable byte.
+  private func probe(_ c: Choice, episode: String) async -> URL? {
+    do {
+      guard let url = try await resolve(c, episode: episode) else { return nil }
+      guard !c.hash.isEmpty else { return url }
+      var test = URLRequest(url: url, timeoutInterval: 12)
+      test.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
+      let (bytes, response) = try await URLSession.shared.bytes(for: test)
+      guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        reason = "El motor no pudo entregar el archivo solicitado."
+        return nil
+      }
+      var received = 0
+      for try await _ in bytes {
+        received += 1
+        if received >= 1024 { return url }
+      }
+      reason = "La fuente no ha entregado suficientes datos de vídeo."
+    } catch is CancellationError { return nil } catch {
+      if !Task.isCancelled {
+        reason = "No se han recibido datos del vídeo. " + error.localizedDescription
+      }
     }
     return nil
   }
+  private func best(_ candidates: [Choice], episode: String) async -> (Choice, URL)? {
+    if candidates.count == 1, let first = candidates.first {
+      guard let url = try? await resolve(first, episode: episode) else { return nil }
+      return (first, url)
+    }
+    return await withTaskGroup(of: (Int, URL?).self) { group in
+      for (i, c) in candidates.enumerated() {
+        group.addTask { [self] in (i, await self.probe(c, episode: episode)) }
+      }
+      var winner: (Int, URL)?
+      for await (index, url) in group {
+        if index == -1 { break }
+        guard let url else { continue }
+        if winner == nil {
+          group.addTask {
+            try? await Task.sleep(for: .milliseconds(850))
+            return (-1, nil)
+          }
+        }
+        if index < (winner?.0 ?? Int.max) { winner = (index, url) }
+        if index == 0 { break }
+      }
+      group.cancelAll()
+      if let winner { return (candidates[winner.0], winner.1) }
+      return nil
+    }
+  }
+  func openCompatibility(_ url: URL, _ resume: Double, _ lang: String) {
+    native?.pause()
+    native = nil
+    let v = PhoneSurface()
+    v.open(url, resume: resume, language: lang == "es" ? "spa,es" : "eng,en")
+    surface = v
+    let subtitle = UserDefaults.standard.string(forKey: "subtitle") ?? "off"
+    if subtitle == "off" {
+      v.command("set sid no")
+    } else {
+      v.command("set slang " + (subtitle == "es" ? "spa,es" : "eng,en"))
+    }
+  }
+  func chooseLanguage(_ item: AVPlayerItem, _ lang: String) async {
+    let sub = UserDefaults.standard.string(forKey: "subtitle") ?? "off"
+    for characteristic in [AVMediaCharacteristic.audible, .legible] {
+      guard let group = try? await item.asset.loadMediaSelectionGroup(for: characteristic),
+        !Task.isCancelled
+      else { continue }
+      let wanted = characteristic == .audible ? lang : sub
+      if wanted == "off" {
+        if group.allowsEmptySelection { item.select(nil, in: group) }
+      } else if let track = group.options.first(where: {
+        $0.locale?.language.languageCode?.identifier == wanted
+          || $0.extendedLanguageTag?.hasPrefix(wanted) == true
+      }) {
+        item.select(track, in: group)
+      }
+    }
+  }
   func play(_ request: Playback, library: Library, lang: String) async {
+    finished = false
+    reason = ""
+    engineFailed = false
     let session = AVAudioSession.sharedInstance()
     try? session.setCategory(.playback, mode: .moviePlayback)
     try? session.setActive(true)
     let key = library.account + request.episode + ".time"
-    let resume = request.film == nil ? 0 : UserDefaults.standard.double(forKey: key)
+    var resume = request.film == nil ? 0 : UserDefaults.standard.double(forKey: key)
+    var pendingProgress: (Double, Double)?
+    defer {
+      if let film = request.film, let progress = pendingProgress {
+        library.push(film, offset: progress.0, duration: progress.1, episode: request.episode)
+      }
+    }
     var choices = request.choices
     if !request.channels.isEmpty {
       guard let url = try? await live(request.channels), let c = Choice(local: url) else {
         note = "Ninguna señal ha avanzado. Prueba más tarde."
+        finished = true
         return
       }
       choices = [c]
     }
-    for (i, c) in choices.enumerated() {
-      if Task.isCancelled { return }
-      note = "Conectando · \(i+1) de \(choices.count)"
-      guard let url = try? await resolve(c), !Task.isCancelled else {
+    let total = choices.count
+    while !choices.isEmpty {
+      guard !Task.isCancelled else {
+        close()
+        return
+      }
+      let i = total - choices.count
+      var candidates = [Choice]()
+      var activeHashes = Set<String>()
+      for c in choices {
+        if candidates.count == 4 { break }
+        if c.hash.isEmpty || activeHashes.insert(c.hash).inserted { candidates.append(c) }
+      }
+      note = "Comprobando \(candidates.count) de \(choices.count) fuentes"
+      let selected = await best(candidates, episode: request.episode)
+      guard !Task.isCancelled else {
+        close()
+        return
+      }
+      guard let (c, url) = selected else {
+        let tried = Set(candidates.map(\.id))
+        choices.removeAll { tried.contains($0.id) }
         close()
         continue
       }
-      let compatible = ["m3u8", "mp4", "m4v", "mov"].contains(url.pathExtension.lowercased())
+      choices.removeAll { $0.id == c.id }
+      for hash in opened.filter({ $0 != c.hash }) {
+        sbe_get().pointee.remove(hash)
+        opened.remove(hash)
+      }
+      let ext = formats[c.id] ?? url.pathExtension.lowercased()
+      let compatible = !["mkv", "avi", "ts", "webm", "m2ts", "flv"].contains(ext)
+      note = "Preparando vídeo · \(i+1) de \(total)"
       if compatible {
         let player = AVPlayer(url: url)
         native = player
-        if resume > 0 { await player.seek(to: CMTime(seconds: resume, preferredTimescale: 600)) }
+        if let item = player.currentItem {
+          Task { await self.chooseLanguage(item, lang) }
+        }
+        if resume > 0 {
+          player.seek(
+            to: CMTime(seconds: resume, preferredTimescale: 600), completionHandler: { _ in })
+        }
         player.play()
       } else {
-        let v = PhoneSurface()
-        v.open(url, resume: resume, language: lang == "es" ? "spa,es" : "eng,en")
-        surface = v
+        openCompatibility(url, resume, lang)
       }
       var last = 0.0
       var stuck = 0
@@ -149,15 +323,27 @@ struct CompatibilityVideo: UIViewRepresentable {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
         if let native {
-          if native.currentItem?.status == .failed { break }
+          if native.currentItem?.status == .failed
+            || (native.currentItem?.status == .readyToPlay && !playing && stuck > 8
+              && native.currentItem?.presentationSize == .zero)
+          {
+            openCompatibility(url, max(resume, time), lang)
+            stuck = 0
+            continue
+          }
           time = native.currentTime().seconds
           duration = native.currentItem?.duration.seconds ?? 0
           paused = native.timeControlStatus == .paused
         } else if let surface {
-          if surface.number("finished") > 0 { break }
+          if surface.number("finished") > 0 {
+            reason = "No se pudo decodificar el vídeo o se cerró la conexión."
+            break
+          }
           time = surface.number("time-pos")
           duration = surface.number("duration")
-          if tracks.isEmpty {
+          audioID = surface.text("aid") ?? "auto"
+          subtitleID = surface.text("sid") ?? "no"
+          if tracks.isEmpty || Int(surface.number("track-list/count")) != tracks.count + 1 {
             let count = Int(surface.number("track-list/count"))
             tracks = (0..<min(count, 100)).compactMap { j in
               let prefix = "track-list/\(j)/"
@@ -173,27 +359,46 @@ struct CompatibilityVideo: UIViewRepresentable {
         }
         if !time.isFinite { time = 0 }
         if !duration.isFinite { duration = 0 }
-        if time > last && time > 0 {
+        if time > last && time > 0
+          && (native == nil || native?.currentItem?.presentationSize != .zero)
+        {
           stuck = 0
           if !playing, let film = request.film { library.played(film, request.episode) }
           playing = true
           note = ""
-          if request.film != nil {
-            UserDefaults.standard.set(duration > 0 && time > duration - 15 ? 0 : time, forKey: key)
+          if let film = request.film {
+            let offset = duration > 0 && time > duration - min(15, duration * 0.05) ? 0 : time
+            pendingProgress = (offset, duration)
+            UserDefaults.standard.set(
+              Date().timeIntervalSince1970, forKey: library.account + film.id + ".updated")
+            UserDefaults.standard.set(offset, forKey: key)
           }
         } else if !paused || !playing {
           stuck += 1
         }
         last = time
-        if stuck > 44 { break }
+        if stuck > 44 {
+          if native != nil && !playing {
+            openCompatibility(url, resume, lang)
+            stuck = 0
+            continue
+          }
+          reason = "La señal se ha detenido o no ha enviado vídeo en 22 segundos."
+          break
+        }
       }
+      let completed = duration > 0 && time >= duration - 2
       close()
-      if playing {
+      if playing && completed {
         note = "Reproducción finalizada"
         return
       }
+      if playing { resume = UserDefaults.standard.double(forKey: key) }
     }
-    note = "No se ha podido reproducir. Prueba otra señal."
+    if !Task.isCancelled {
+      note = reason.isEmpty ? "No hay fuentes reproducibles para este título." : reason
+      finished = true
+    }
   }
 }
 extension Choice {
@@ -202,25 +407,48 @@ extension Choice {
     self.init(loopback: url)
   }
 }
+struct SystemPlayer: UIViewControllerRepresentable {
+  let player: AVPlayer
+  func makeUIViewController(context: Context) -> AVPlayerViewController {
+    let controller = AVPlayerViewController()
+    controller.player = player
+    controller.showsPlaybackControls = true
+    controller.allowsPictureInPicturePlayback = true
+    controller.videoGravity = .resizeAspect
+    return controller
+  }
+  func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+    if controller.player !== player { controller.player = player }
+  }
+}
 struct Watch: View {
   let request: Playback
+  var next: (() -> Void)? = nil
   @EnvironmentObject var library: Library
   @Environment(\.dismiss) var dismiss
   @AppStorage("language") var language = "es"
   @StateObject private var engine = Session()
   @State private var controls = true
+  @State private var retry = 0
   var body: some View {
     ZStack {
       Color.black.ignoresSafeArea()
-      if let av = engine.native { VideoPlayer(player: av).ignoresSafeArea() }
+      if let av = engine.native { SystemPlayer(player: av).ignoresSafeArea() }
       if let surface = engine.surface {
         CompatibilityVideo(view: surface).ignoresSafeArea().onTapGesture { controls.toggle() }
       }
       if !engine.note.isEmpty {
-        Text(engine.note).multilineTextAlignment(.center).padding().background(
+        VStack(spacing: 16) {
+          if !engine.finished && engine.note != "Reproducción finalizada" { ProgressView() }
+          Text(engine.note).multilineTextAlignment(.center)
+          if engine.note == "Reproducción finalizada", let next {
+            Button("Siguiente episodio") { next(); dismiss() }.buttonStyle(.borderedProminent)
+          }
+          if engine.finished { Button("Reintentar") { retry += 1 }.buttonStyle(.borderedProminent) }
+        }.padding().background(
           .ultraThinMaterial, in: .rect(cornerRadius: 18))
       }
-      if controls || engine.surface == nil {
+      if (controls && engine.surface != nil) || !engine.note.isEmpty {
         VStack {
           HStack {
             Button {
@@ -232,16 +460,43 @@ struct Watch: View {
             Spacer()
             if let v = engine.surface {
               Menu {
-                ForEach(engine.tracks.indices, id: \.self) { i in
-                  let t = engine.tracks[i]
-                  Button((t.1 == "audio" ? "Audio " : "Subtítulos ") + t.2 + " · \(t.0)") {
-                    v.command("set " + (t.1 == "audio" ? "aid" : "sid") + " \(t.0)")
+                Picker(
+                  "Audio",
+                  selection: Binding(
+                    get: { engine.audioID },
+                    set: {
+                      engine.audioID = $0
+                      v.command("set aid " + $0)
+                    })
+                ) {
+                  ForEach(engine.tracks.indices, id: \.self) { i in
+                    let t = engine.tracks[i]
+                    if t.1 == "audio" { Text(t.2.isEmpty ? "Pista \(t.0)" : t.2).tag(String(t.0)) }
                   }
                 }
-                Button("Sin subtítulos") { v.command("set sid no") }
+                Picker(
+                  "Subtítulos",
+                  selection: Binding(
+                    get: { engine.subtitleID },
+                    set: {
+                      engine.subtitleID = $0
+                      v.command("set sid " + $0)
+                    })
+                ) {
+                  Text("Desactivados").tag("no")
+                  ForEach(engine.tracks.indices, id: \.self) { i in
+                    let t = engine.tracks[i]
+                    if t.1 == "sub" { Text(t.2.isEmpty ? "Pista \(t.0)" : t.2).tag(String(t.0)) }
+                  }
+                }
+                Menu("Velocidad") {
+                  ForEach([0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
+                    Button("\(speed.formatted())×") { v.command("set speed \(speed)") }
+                  }
+                }
               } label: {
                 Image(systemName: "captions.bubble").font(.title2)
-              }
+              }.accessibilityLabel("Audio y subtítulos")
             }
           }.padding().background(.black.opacity(0.38))
           Spacer()
@@ -276,7 +531,16 @@ struct Watch: View {
           }
         }
       }
-    }.tint(.white).task { await engine.play(request, library: library, lang: language) }
+    }.overlay(alignment: .topTrailing) {
+      if engine.native != nil && engine.note.isEmpty {
+        Button {
+          dismiss()
+        } label: {
+          Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
+            .padding(10)
+        }.accessibilityLabel("Cerrar")
+      }
+    }.tint(.white).task(id: retry) { await engine.play(request, library: library, lang: language) }
       .onDisappear {
         engine.close()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

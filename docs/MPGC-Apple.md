@@ -24,6 +24,12 @@ bash tests/mpgc/phone.sh
 
 La primera orden reutiliza las dependencias de build/apple si ya existen. El archivo local build/apple/tv/MatchSources.plist es un array de URL de listas compartido entre los dos productos. Se crea vacío en una instalación nueva. Ni las listas personales ni las credenciales se publican. El segundo comando reconstruye libsbengine para tvOS. Para reconstruir la variante de iPhone usa packaging/iphone/engine.sh y copia build/libsbengine-ios.dylib a build/apple/phone/libsbengine.dylib. Para reconstruir Ace Stream usa tools/apple/outpace/build.sh con MPGC_APPLE_PLATFORM igual a ios o tvos y MPGC_OUTPACE_DIR apuntando a la ruta absoluta de build/apple/phone o build/apple/tv, respectivamente.
 
-## Alcance de la primera versión para iPhone
+## iPhone 4.28
 
-Incluye el catálogo, la búsqueda por título, las plataformas, las fichas, los episodios, las fuentes automáticas y manuales, el acceso a Stremio, los canales con selección por pulsación larga y los reproductores AVKit y mpv. Los complementos de reproducción y la biblioteca se leen desde Stremio. Los cambios de lista y el progreso se guardan en el dispositivo. Todavía faltan la escritura de progreso en la cuenta, los perfiles múltiples, la guía completa de competiciones y la equivalencia de todos los ajustes y controles avanzados con tvOS.
+Inicio ofrece las cinco plataformas con búsqueda automática al escribir, filtros y ordenación mediante el catálogo compartido con tvOS. El menú superior permite cambiar de plataforma. Las fichas buscan fuentes al entrar y al cambiar de idioma o episodio. Ajustes permite desactivar la elección automática. La búsqueda P2P comprueba hasta cuatro candidatos en paralelo y continúa con otros si fallan. El motor con subida limitada exige un valor positivo. En iPhone se usan 256 KiB/s.
+
+AVKit proporciona los controles y las pistas nativas en formatos compatibles. El reproductor alternativo usa mpv y controles de SwiftUI. Los tráilers disponibles se abren en YouTube. Al terminar un episodio se puede avanzar al siguiente si existe. Directo comparte datos de competiciones y coincidencias de emisión con tvOS. Mantén pulsado un canal para elegir señal. Las emisiones dependen de las listas disponibles.
+
+Hay hasta seis perfiles locales. La escritura de lista y progreso en Stremio es opcional, solo para el perfil principal, y se activa en Ajustes al iniciar sesión. No hay equivalencia completa con los ajustes avanzados de tvOS ni con sus previsualizaciones al enfocar una carátula.
+
+Regenera los tres PNG desde la raíz con `swift packaging/tvos/Icon.swift --iphone`. Ejecuta `bash tests/mpgc/phone.sh --online` para comprobar los modelos y consultar los catálogos y `bash tests/mpgc/run.sh` para las pruebas compartidas. Estas pruebas no comprueban reproducción en un dispositivo real.

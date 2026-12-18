@@ -11,7 +11,4 @@ cp packaging/tvos/Providers/*.png "$app/"
 cp build/apple/tv/{Outpace-LICENSE,MatchSources.plist} "$app/"
 cp LICENSE "$app/MPGC-GPL.txt"
 cp -R third_party/licenses "$app/"
-for scale in 2 3; do
-  size=$((60*scale))
-  sips -c 768 768 -z "$size" "$size" packaging/tvos/MPGC-Large.png --out "$app/AppIcon60x60@${scale}x.png" >/dev/null
-done
+cp packaging/iphone/AppIcon60x60*.png "$app/"

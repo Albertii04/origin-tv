@@ -9,6 +9,17 @@ import Foundation
         assert(Choice(["externalUrl":"https://example.org"]) == nil)
         assert(Choice(["infoHash":"bad"]) == nil)
         assert(Film(["_id":"tt1", "name":"Test"])?.id=="tt1")
+        let files = ["trailer.mp4", "Serie.S01E02.mkv", "Serie.S01E03.mkv"]
+        func select(_ episode: String, _ index: Int? = nil) -> Int? {
+            PhoneFile.select(paths: files, sizes: [999, 12, 23], specified: index, episode: episode)
+        }
+        assert(select("tt12:1:2") == 1)
+        assert(select("tt12:1:3", -1) == 2)
+        assert(select("tt12:1:4") == nil)
+        assert(select("tt12") == 2)
+        assert(select("tt12", 1) == 1)
+        assert(PhoneFile.select(paths: ["about.txt"], sizes: [23], specified: 0, episode: "") == nil)
+        assert(Service.platforms.count == Service.names.count)
         let data = Data(#"{"metas":[{"id":"tt1","type":"movie","name":"Una película","genres":["Drama"]}]}"#.utf8)
         let movies = MPGCTitles(data,"movie")
         let result=MPGCSections(MPGCFilter(movies,"pelicula",nil,nil),"Películas",nil,nil,Set<String>()) as? [Fields]
