@@ -5,6 +5,7 @@ const sbe_api *sbe_get(void);
 void *mpgc_ace_start(const char *, const char *);
 int mpgc_ace_status(void *);
 void mpgc_ace_stop(void *);
+UIImage * _Nullable MPPhoneBadge(NSString * _Nonnull code);
 @interface PhoneSurface : UIView
 - (void)openURL:(NSURL *)url resume:(double)seconds language:(NSString *)language;
 - (void)command:(NSString *)text;

@@ -714,7 +714,15 @@ static int paused(void) {
 int player_paused(void) {
   return P.open && !P.closing && P.live && paused();
 } /* (the app's screensaver may come over a paused film) */
+static int linear_channel(void) {
+#if SB_REMOTE_PAD
+  return !strcmp(P.type, "tv");
+#else
+  return 0;
+#endif
+}
 static double dur(void) {
+  if (linear_channel()) return 0;
   return video_duration();
 }
 
@@ -1180,13 +1188,13 @@ static void try_resume(void) {
    conversion's, the reloads after an audio change or an error call pl_load / pl_load_timed and keep their jump. */
 static void pl_load_resume(const char *u) {
   int fromLib = 0;
-  double sec = P.didResume ? 0 : resume_sec(&fromLib);
+  double sec = (linear_channel() || P.didResume) ? 0 : resume_sec(&fromLib);
 #if SB_REMOTE_PAD
   char preferred[4], fallback[4];
   audiolang_for(P.type, P.id, preferred, fallback);
   mp_probe_begin(automatic_movie() && P.isP2p && !P.pictured);
   if (!P.isTrailer && !strcmp(store_get("mpApplePlayer", "true"), "true") &&
-      mp_av_load(u, P.name, sec > 0 ? sec : 0, preferred)) {
+      mp_av_load(u, P.name, sec > 0 ? sec : 0, preferred, linear_channel())) {
     if (sec > 0) {
       P.didResume = 1;
       P.loadAt = sec;
@@ -3923,6 +3931,7 @@ static double seek_by(int dir) {
   return target;
 }
 static void commit_seek_mode(int instant) {
+  if (linear_channel()) { P.seekT = -1; return; }
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
@@ -6098,7 +6107,7 @@ void player_key(int k, int down) {
     P.bIdx--;
   else if (k == K_RIGHT)
     P.bIdx++;
-  else if (k == K_UP)
+  else if (k == K_UP && !linear_channel())
     P.row = 1;
   else if (k == K_DOWN)
     hide_osd();
@@ -7275,7 +7284,7 @@ void player_cast(int cmd, double pos) {
     save_progress(1);
   } else if (cmd == 2 && paused())
     video_play();
-  else if (cmd == 3 && P.live) {
+  else if (cmd == 3 && P.live && !linear_channel()) {
     resume_drop();
     video_seek(pos < 0 ? 0 : pos);
   } else if (cmd == 4)
@@ -9392,11 +9401,9 @@ static void draw_osd(void) {
     float th = MAC_UI ? (f || sk || hov ? 8 : 5) : f || sk ? 10 : 6;
     float tx = og.tx, tw = og.tw, ty = trkC - th / 2;
 #if SB_REMOTE_PAD
-    if (P.mode == 1)
+    if (!linear_channel() && P.mode == 1)
       mp_player_target(tx, ty - 22, tw, 50, 2, 0, f, c1);
-    double marks[] = {P.intro.has ? P.intro.s : -1, P.intro.e, P.recap.has ? P.recap.s : -1, P.recap.e,
-                      P.outro.has ? P.outro.s : -1, P.outro.e};
-    if (!mp_timeline(trkC, d, t, video_buffered_end(), f || sk, c1, c2, sk ? P.seekTxt : "", marks)) {
+    if (!mp_timeline(trkC, linear_channel(), f || sk, c1, c2, sk ? P.seekTxt : "") && !linear_channel()) {
 #endif
     text_draw(c1, og.timeL, barTop, og.tsz, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
     text_draw(c2, og.timeR, barTop, og.tsz, 600, WHITE_A(184), 0, 0, ALIGN_RIGHT);

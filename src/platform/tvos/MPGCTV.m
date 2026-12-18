@@ -29,31 +29,7 @@ void mpgc_bind(UIWindow *window) { origin = window; }
 static ColFolder providerFolder;
 const ColFolder *mpgc_provider(void) { return &providerFolder; }
 static BOOL onGuide(void) { return SCR == SCR_DISC && board_is_live() && !player_open(); }
-static UIColor *ink(unsigned hex) {
-  return [UIColor colorWithRed:(hex >> 16) / 255. green:((hex >> 8) & 255) / 255. blue:(hex & 255) / 255. alpha:1];
-}
-static NSArray *platforms(void) {
-  static NSArray *all;
-  if (!all)
-    all = @[
-      @{@"name" : @"Netflix",
-        @"code" : @"nfx",
-        @"bg" : @0xffffff},
-      @{@"name" : @"Disney+",
-        @"code" : @"dnp",
-        @"bg" : @0x006e74},
-      @{@"name" : @"HBO Max",
-        @"code" : @"hbm",
-        @"bg" : @0x050506},
-      @{@"name" : @"Apple TV",
-        @"code" : @"atp",
-        @"bg" : @0x050506},
-      @{@"name" : @"Prime Video",
-        @"code" : @"amp",
-        @"bg" : @0x0668ff}
-    ];
-  return all;
-}
+#import "PlatformArt.h"
 static NSURLSessionDataTask *download(NSURL *url, NSTimeInterval timeout, void (^done)(NSData *)) {
   if (![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length || url.user || url.password) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -102,22 +78,6 @@ static NSString *airtime(NSDictionary *item) {
   }
   return [NSString
       stringWithFormat:@"%@   %@ – %@", prefix, [fmt stringFromDate:item[@"start"]], [fmt stringFromDate:item[@"end"]]];
-}
-static UIImage *brand(NSDictionary *item) {
-  static NSMutableDictionary *images;
-  if (!images)
-    images = [NSMutableDictionary dictionary];
-  NSString *code = item[@"code"];
-  if (!code)
-    return nil;
-  if (!images[code]) {
-    NSString *file = [NSBundle.mainBundle pathForResource:code ofType:@"png" inDirectory:@"Providers"];
-    UIImage *logo = file ? [UIImage imageWithContentsOfFile:file] : nil;
-    UIColor *tint = [code isEqual:@"nfx"] ? ink(0xe50914) : UIColor.whiteColor;
-    if (logo)
-      images[code] = [logo imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
-  }
-  return images[code];
 }
 // Only request art for visible broadcasts. A missing image must never block the guide.
 static UIImage *broadcastImage(NSString *url) {
@@ -280,59 +240,7 @@ static UIImage *tile(CGSize size, NSDictionary *item, BOOL focused) {
     BOOL filter = item[@"action"] != nil;
     [ink(filter ? (focused ? 0xf3f3f5 : 0x28282c) : ([item[@"bg"] unsignedIntValue] ?: 0x1e1e22)) setFill];
     UIRectFill(rect);
-    if (item[@"code"]) {
-      NSString *code = item[@"code"];
-      if ([code isEqual:@"atp"] || [code isEqual:@"hbm"]) {
-        UIImage *icon = [UIImage imageNamed:[@"Providers/" stringByAppendingFormat:@"%@.jpg", code]];
-        if (icon) {
-          // Keep the full-colour mark at its natural aspect. Extend only
-          // the empty margins of the square App Store artwork to fill 5:3.
-          CGFloat side = size.height * ([code isEqual:@"atp"] ? 1.43 : 1.34);
-          CGFloat margin = .07 * side;
-          CGFloat start = (size.width - side) / 2;
-          CGFloat y = (size.height - side) / 2;
-          CGContextSaveGState(ctx.CGContext);
-          CGContextClipToRect(ctx.CGContext, CGRectMake(start + margin, 0, side - 2 * margin, size.height));
-          [icon drawInRect:CGRectMake(start, y, side, side)];
-          CGContextRestoreGState(ctx.CGContext);
-          for (int i = 0; i < 2; ++i) {
-            CGFloat pos = (i ? .93 : .07) * icon.size.width;
-            CGImageRef line =
-                CGImageCreateWithImageInRect(icon.CGImage, CGRectMake(floor(pos), 0, 1, icon.size.height));
-            if (line) {
-              [[UIImage imageWithCGImage:line]
-                  drawInRect:CGRectMake(i ? size.width - start - margin - 1 : 0, y, start + margin + 1, side)];
-              CGImageRelease(line);
-            }
-          }
-          return;
-        }
-      }
-      if ([code isEqual:@"dnp"]) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        NSArray *colors = @[
-          (id)ink(0x67eff5).CGColor, (id)ink(0x099fb4).CGColor, (id)ink(0x074f66).CGColor, (id)ink(0x042337).CGColor
-        ];
-        CGFloat stops[] = {0, .28, .62, 1};
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
-        CGContextSaveGState(ctx.CGContext);
-        CGContextScaleCTM(ctx.CGContext, 2.2, 1);
-        CGPoint light = CGPointMake(0, size.height * 1.12);
-        CGContextDrawRadialGradient(ctx.CGContext, gradient, light, 0, light, size.height * 1.25,
-                                    kCGGradientDrawsAfterEndLocation);
-        CGContextRestoreGState(ctx.CGContext);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-      }
-      UIImage *logo = brand(item);
-      if (logo) {
-        CGFloat width = [code isEqual:@"amp"] ? .68 : .79;
-        CGFloat factor = MIN(width * size.width / logo.size.width, .74 * size.height / logo.size.height);
-        CGFloat w = logo.size.width * factor, h = logo.size.height * factor;
-        [logo drawInRect:CGRectMake((size.width - w) / 2, (size.height - h) / 2, w, h)];
-        return;
-      }
-    }
+    if (MPDrawPlatform(size, item, ctx.CGContext)) return;
     if ([item[@"chosen"] boolValue]) {
       pill(CGRectMake(size.width / 2 - 26, size.height - 10, 52, 5), focused ? ink(0x235ac0) : ink(0x91bdff));
     }
@@ -1197,7 +1105,8 @@ static void fillItem(NSDictionary *it, Item *out) {
   AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
   AVMutableMetadataItem *title = [AVMutableMetadataItem metadataItem];
   title.identifier = AVMetadataCommonIdentifierTitle;
-  title.value = entry[@"name"];
+  vc.requiresLinearPlayback = YES;
+  title.value = [@"EN DIRECTO · " stringByAppendingString:entry[@"name"] ?: @""];
   title.extendedLanguageTag = @"es";
   item.externalMetadata = @[ title ];
   vc.player = [AVPlayer playerWithPlayerItem:item];

@@ -41,22 +41,13 @@ struct Art: View {
 }
 struct PlatformBadge: View {
   let code: String
-  private var logo: UIImage? {
-    guard let path = Bundle.main.path(forResource: code, ofType: "png") else { return nil }
-    return UIImage(contentsOfFile: path)
-  }
   var body: some View {
-    RoundedRectangle(cornerRadius: 9)
-      .fill((code == "dnp" ? Color.teal : code == "hbm" ? Color.indigo : Color(white: 0.09)).gradient)
-      .aspectRatio(5 / 3, contentMode: .fit)
-      .overlay {
-        if let logo {
-          Image(uiImage: logo).renderingMode(.original).resizable().scaledToFit().padding(6)
-        } else {
-          Text(Service.platforms.firstIndex(of: code).map { Service.names[$0] } ?? code)
-            .font(.caption2.bold()).minimumScaleFactor(0.55).lineLimit(1)
-        }
-      }
+    if let image = MPPhoneBadge(code) {
+      Image(uiImage: image).renderingMode(.original).resizable().aspectRatio(5 / 3, contentMode: .fit)
+        .clipShape(.rect(cornerRadius: 7))
+    } else {
+      Text(Service.platforms.firstIndex(of: code).map { Service.names[$0] } ?? code)
+    }
   }
 }
 struct Browse: View {
@@ -178,7 +169,6 @@ struct Browse: View {
             } label: {
               HStack {
                 PlatformBadge(code: group).frame(width: 60, height: 36)
-                Text(title).font(.headline).foregroundStyle(.primary)
                 Image(systemName: "chevron.down").font(.caption)
               }
             }.accessibilityLabel("Cambiar plataforma. " + title)

@@ -893,15 +893,12 @@ static void commitPreferences(MPStage *owner) {
 - (void)display:(NSString *)elapsed
       remaining:(NSString *)remaining
          offset:(NSString *)offset
-       fraction:(double)fraction
-       buffered:(double)buffered
-       segments:(NSArray *)segments
+           live:(BOOL)live
     highlighted:(BOOL)focused;
 @end
 static MPTimelineController *timeline;
 static BOOL timelineUsed;
-int mp_timeline(float center, double duration, double position, double buffered, int focus, const char *elapsed,
-                const char *remaining, const char *offset, const double *marks) {
+int mp_timeline(float center, int live, int focus, const char *elapsed, const char *remaining, const char *offset) {
   if (!drawing())
     return 0;
   if (stage.presentedViewController)
@@ -919,22 +916,8 @@ int mp_timeline(float center, double duration, double position, double buffered,
   timeline.view.frame = box;
   timeline.view.alpha = gfx_opacity_now();
   timeline.view.hidden = NO;
-  NSMutableArray *segments = [NSMutableArray array];
-  if (duration > 0) {
-    for (int i = 0; i < 6; i += 2) {
-      if (marks[i] >= 0 && marks[i] < duration && marks[i + 1] > marks[i]) {
-        [segments addObject:@(marks[i] / duration)];
-        [segments addObject:@(MIN(1, marks[i + 1] / duration))];
-      }
-    }
-  }
-  [timeline display:mpString(elapsed)
-          remaining:mpString(remaining)
-             offset:mpString(offset)
-           fraction:duration > 0 ? fmin(1, fmax(0, position / duration)) : 0
-           buffered:duration > 0 ? fmin(1, fmax(0, buffered / duration)) : 0
-           segments:segments
-        highlighted:focus];
+  [timeline display:mpString(elapsed) remaining:mpString(remaining) offset:mpString(offset)
+               live:live highlighted:focus];
   return 1;
 }
 static void finishTimeline(void) {

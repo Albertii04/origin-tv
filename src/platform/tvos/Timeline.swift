@@ -4,8 +4,7 @@ import SwiftUI
 // history and subtitle sync. Scrubbing only asks the engine to seek on confirmation.
 private struct Position: Equatable {
     var elapsed = "", remaining = "", offset = ""
-    var fraction = 0.0, buffered = 0.0
-    var segments = [Double]()
+    var live = false
     var highlighted = false
 }
 
@@ -20,39 +19,24 @@ private struct Timeline: View {
     var body: some View {
         let v = model.value
         HStack(spacing: 21) {
-            stamp(v.elapsed)
-            GeometryReader { geo in
-                let width = geo.size.width
-                let x = width * v.fraction
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.23))
-                    Capsule().fill(.white.opacity(0.33)).frame(width: width * v.buffered)
-                    Capsule().fill(.white).frame(width: x)
-                    ForEach(0 ..< v.segments.count / 2, id: \.self) { i in
-                        let start = v.segments[i * 2]
-                        let end = v.segments[i * 2 + 1]
-                        Capsule().fill(.orange.opacity(0.85))
-                            .frame(width: max(4, width * (end - start))).offset(x: width * start)
-                    }
+            if v.live {
+                Label {
+                    Text("EN DIRECTO").font(.headline)
+                } icon: {
+                    Image(systemName: "circle.fill").foregroundStyle(.red).font(.caption)
                 }
-                .frame(height: v.highlighted ? 14 : 8)
-                .frame(height: geo.size.height)
-                .overlay(alignment: .leading) {
-                    if v.highlighted {
-                        Circle().fill(.white).frame(width: 31, height: 31).shadow(radius: 5)
-                            .offset(x: x - 15.5)
-                    }
+                Spacer()
+            } else {
+                stamp(v.elapsed)
+                Spacer()
+                if v.highlighted {
+                    Label(v.offset.isEmpty ? v.elapsed : v.offset, systemImage: "arrow.left.and.right")
+                        .monospacedDigit().padding(.horizontal, 22).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
                 }
-                .overlay(alignment: .leading) {
-                    if !v.offset.isEmpty {
-                        Text(v.offset).font(.system(size: 26, weight: .semibold)).monospacedDigit()
-                            .padding(.horizontal, 21).padding(.vertical, 9)
-                            .background(.regularMaterial, in: Capsule())
-                            .offset(x: min(width - 150, max(0, x - 75)), y: -56)
-                    }
-                }
+                Spacer()
+                stamp(v.remaining)
             }
-            stamp(v.remaining)
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
@@ -82,10 +66,10 @@ final class TimelineController: UIViewController {
         view.isUserInteractionEnabled = false
     }
 
-    @objc func display(_ elapsed: String, remaining: String, offset: String, fraction: Double,
-                       buffered: Double, segments: [Double], highlighted: Bool) {
+    @objc func display(_ elapsed: String, remaining: String, offset: String,
+                       live: Bool, highlighted: Bool) {
         let next = Position(elapsed: elapsed, remaining: remaining, offset: offset,
-                            fraction: fraction, buffered: buffered, segments: segments, highlighted: highlighted)
+                            live: live, highlighted: highlighted)
         if next != model.value { model.value = next }
     }
 }

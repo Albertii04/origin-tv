@@ -7,7 +7,8 @@ cp build/apple/phone/mpv/*.dylib build/apple/phone/libsbengine.dylib "$app/Frame
 for lib in "$app"/Frameworks/*.dylib; do
   codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --timestamp=none "$lib"
 done
-cp packaging/tvos/Providers/*.png "$app/"
+mkdir -p "$app/Providers"
+cp packaging/tvos/Providers/*.{png,jpg} "$app/Providers/"
 cp build/apple/tv/{Outpace-LICENSE,MatchSources.plist} "$app/"
 cp LICENSE "$app/MPGC-GPL.txt"
 cp -R third_party/licenses "$app/"

@@ -33,3 +33,9 @@ AVKit proporciona los controles y las pistas nativas en formatos compatibles. El
 Hay hasta seis perfiles locales. La escritura de lista y progreso en Stremio es opcional, solo para el perfil principal, y se activa en Ajustes al iniciar sesión. No hay equivalencia completa con los ajustes avanzados de tvOS ni con sus previsualizaciones al enfocar una carátula.
 
 Regenera los tres PNG desde la raíz con `swift packaging/tvos/Icon.swift --iphone`. Ejecuta `bash tests/mpgc/phone.sh --online` para comprobar los modelos y consultar los catálogos y `bash tests/mpgc/run.sh` para las pruebas compartidas. Estas pruebas no comprueban reproducción en un dispositivo real.
+
+## Controles de reproducción y dock en 4.29
+
+AVKit usa `requiresLinearPlayback` para los canales en iOS y tvOS. El tipo de contenido determina el modo de reproducción incluso si el servidor anuncia una duración. En el reproductor alternativo se desactiva la barra de mpv, se mantienen los controles de posición para películas y episodios y se indica «EN DIRECTO» para los canales. En tvOS la posición del reproductor alternativo se indica en números.
+
+Ambos productos dibujan las tarjetas de Inicio con `src/platform/tvos/PlatformArt.h` y los PNG y JPG de `packaging/tvos/Providers`. Para comparar los dos paquetes, pasa la ruta de la app de iPhone como segundo argumento de `tests/mpgc/release.sh`.

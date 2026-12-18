@@ -15,6 +15,12 @@ test -s "$app/Providers/hbm.jpg"
 for provider in nfx dnp hbm atp amp; do
   test -s "$app/Providers/$provider.png"
 done
+if [[ -n "${2:-}" ]]; then
+  for image in "$app"/Providers/*.{png,jpg}; do
+    cmp "$image" "$2/Providers/${image##*/}"
+  done
+  echo 'iPhone and Apple TV dock assets match'
+fi
 test -s "$app/Frameworks/libmpv.dylib"
 test -s "$app/libsbengine.dylib"
 test ! -e "$app/qa.mp4"

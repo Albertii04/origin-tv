@@ -260,6 +260,7 @@ static void *loader(void *a) {
   opt(h, "config", "no");
   opt(h, "terminal", "no"); /* (this libmpv has no scripts, youtube-dl or on-screen controller to turn off) */
   opt(h, "osd-level", "0");
+  opt(h, "osd-bar", "no");
   opt(h, "input-default-bindings", "no");
   opt(h, "input-vo-keyboard", "no");
   opt(h, "input-media-keys", "no");
@@ -438,7 +439,7 @@ static int buffer_mib(void) {
 // ApplePlayback.swift. Only full-screen requests opt in; previews must stay on the shared plane.
 extern void *mp_presenter(void);
 #include "core/store.h"
-extern int mp_av_open(void *owner, const char *url, const char *title, double at, int paused, const char *language);
+extern int mp_av_open(void *owner, const char *url, const char *title, double at, int paused, const char *language, int live);
 extern void mp_av_command(int command, double value);
 extern int mp_av_poll(double *values);
 static int appleActive, appleEvent;
@@ -457,8 +458,8 @@ static void apple_stop(void) {
   appleActive = 0;
   appleEvent = 0;
 }
-int mp_av_load(const char *u, const char *title, double at, const char *language) {
-  if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0, language))
+int mp_av_load(const char *u, const char *title, double at, const char *language, int live) {
+  if (appleActive || !mp_av_open(mp_presenter(), u, title, at, 0, language, live))
     return 0;
   // Release any preview decoder without touching the new AVPlayer.
   video_unload();

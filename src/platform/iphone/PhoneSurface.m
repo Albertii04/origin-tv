@@ -1,4 +1,24 @@
 #import "Bridge.h"
+#import "../tvos/PlatformArt.h"
+
+UIImage *MPPhoneBadge(NSString *code) {
+    static NSMutableDictionary *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (cache[code]) return cache[code];
+    for (NSDictionary *item in platforms()) {
+        if (![item[@"code"] isEqual:code]) continue;
+        CGSize size = CGSizeMake(200, 120);
+        cache[code] = [[[UIGraphicsImageRenderer alloc] initWithSize:size]
+            imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [ink([item[@"bg"] unsignedIntValue]) setFill];
+                UIRectFill((CGRect){CGPointZero, size});
+                MPDrawPlatform(size, item, ctx.CGContext);
+            }];
+        return cache[code];
+    }
+    return nil;
+}
+
 #import <mpv/client.h>
 #import <mpv/render.h>
 
@@ -14,6 +34,8 @@
     _finished = NO;
     _player = mpv_create();
     if (!_player) { _finished = YES; return; }
+    mpv_set_option_string(_player,"osd-level","0");
+    mpv_set_option_string(_player,"osd-bar","no");
     mpv_set_option_string(_player,"vo","libmpv");
     mpv_set_option_string(_player,"hwdec","videotoolbox-copy");
     mpv_set_option_string(_player,"alang",lang.UTF8String);

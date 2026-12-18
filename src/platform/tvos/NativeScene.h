@@ -71,11 +71,10 @@ void mp_probe_begin(int enabled);
 int mp_probe_ready(void);
 void mp_probe_finish(void);
 void mp_title_audio(const char *type, const char *id);
-int mp_av_load(const char *url, const char *title, double at, const char *language);
+int mp_av_load(const char *url, const char *title, double at, const char *language, int live);
 int mp_av_event(void);
 
-int mp_timeline(float center, double duration, double position, double buffered, int focus, const char *elapsed,
-                const char *remaining, const char *offset, const double *marks);
+int mp_timeline(float center, int live, int focus, const char *elapsed, const char *remaining, const char *offset);
 int mp_scrub_ready(void);
 void mp_scrub(int phase, double translation);
 

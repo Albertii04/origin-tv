@@ -6,6 +6,7 @@ struct Playback: Identifiable {
   var name: String
   var choices: [Choice] = []
   var channels: [String] = []
+  var isLive: Bool { film == nil }
   var film: Film?
   var episode = ""
 }
@@ -409,8 +410,10 @@ extension Choice {
 }
 struct SystemPlayer: UIViewControllerRepresentable {
   let player: AVPlayer
+  let isLive: Bool
   func makeUIViewController(context: Context) -> AVPlayerViewController {
     let controller = AVPlayerViewController()
+    controller.requiresLinearPlayback = isLive
     controller.player = player
     controller.showsPlaybackControls = true
     controller.allowsPictureInPicturePlayback = true
@@ -433,9 +436,21 @@ struct Watch: View {
   var body: some View {
     ZStack {
       Color.black.ignoresSafeArea()
-      if let av = engine.native { SystemPlayer(player: av).ignoresSafeArea() }
+      if let av = engine.native { SystemPlayer(player: av, isLive: request.isLive).ignoresSafeArea() }
       if let surface = engine.surface {
         CompatibilityVideo(view: surface).ignoresSafeArea().onTapGesture { controls.toggle() }
+      }
+      if request.isLive && engine.note.isEmpty {
+        VStack {
+          HStack {
+            Label {
+              Text("EN DIRECTO").font(.caption.bold())
+            } icon: { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.red) }
+              .padding(.horizontal, 12).padding(.vertical, 7).background(.ultraThinMaterial, in: Capsule())
+            Spacer()
+          }.padding(.leading, 16).padding(.top, 62)
+          Spacer()
+        }.allowsHitTesting(false)
       }
       if !engine.note.isEmpty {
         VStack(spacing: 16) {
@@ -489,9 +504,11 @@ struct Watch: View {
                     if t.1 == "sub" { Text(t.2.isEmpty ? "Pista \(t.0)" : t.2).tag(String(t.0)) }
                   }
                 }
-                Menu("Velocidad") {
-                  ForEach([0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
-                    Button("\(speed.formatted())×") { v.command("set speed \(speed)") }
+                if !request.isLive {
+                  Menu("Velocidad") {
+                    ForEach([0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
+                      Button("\(speed.formatted())×") { v.command("set speed \(speed)") }
+                    }
                   }
                 }
               } label: {
@@ -502,18 +519,20 @@ struct Watch: View {
           Spacer()
           if let v = engine.surface {
             VStack {
-              if engine.duration > 0 {
+              if !request.isLive && engine.duration > 0 {
                 Slider(
                   value: Binding(
                     get: { min(engine.duration, max(0, engine.time)) },
                     set: { v.command("seek \($0) absolute") }), in: 0...engine.duration
-                ).accessibilityLabel("Posición")
+                ).tint(.mint).accessibilityLabel("Posición")
               }
               HStack(spacing: 45) {
-                Button {
-                  v.command("seek -10")
-                } label: {
-                  Image(systemName: "gobackward.10")
+                if !request.isLive {
+                  Button {
+                    v.command("seek -10")
+                  } label: {
+                    Image(systemName: "gobackward.10")
+                  }
                 }
                 Button {
                   v.command("cycle pause")
@@ -521,10 +540,12 @@ struct Watch: View {
                 } label: {
                   Image(systemName: engine.paused ? "play.fill" : "pause.fill")
                 }
-                Button {
-                  v.command("seek 10")
-                } label: {
-                  Image(systemName: "goforward.10")
+                if !request.isLive {
+                  Button {
+                    v.command("seek 10")
+                  } label: {
+                    Image(systemName: "goforward.10")
+                  }
                 }
               }.font(.title)
             }.padding().background(.black.opacity(0.4))
