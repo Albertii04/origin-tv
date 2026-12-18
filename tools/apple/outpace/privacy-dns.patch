@@ -1,0 +1,20 @@
+diff --git a/crates/ace-swarm/src/discover.rs b/crates/ace-swarm/src/discover.rs
+--- a/crates/ace-swarm/src/discover.rs
++++ b/crates/ace-swarm/src/discover.rs
+@@ -107,6 +107,16 @@ pub(crate) async fn resolve_trackers_with_resolver(
+         if hostport.is_empty() {
+             continue;
+         }
++        // Experiment: the UDP relay accepts numeric targets only. Do not
++        // consult the system resolver while a relay is active.
++        if crate::proxy::active().is_some() {
++            if let Ok(v4) = hostport.parse::<SocketAddrV4>() {
++                if policy.allow_non_global || !is_non_global_v4(v4.ip()) {
++                    out.push(v4);
++                }
++            }
++            continue;
++        }
+         if let Ok(addrs) = resolver.lookup(hostport).await {
+             for a in addrs {
+                 if let std::net::SocketAddr::V4(v4) = a {
