@@ -142,6 +142,7 @@ func avOpen(_ parent: UnsafeRawPointer?, _ link: UnsafePointer<CChar>, _ name: U
           ["mp4", "mov", "m4v", "m3u8"].contains(url.pathExtension.lowercased()) else { return 0 }
     let session = AppleSession(url: url, title: (live != 0 ? "EN DIRECTO · " : "") + String(cString: name), at: start, paused: paused != 0)
     session.controller.requiresLinearPlayback = live != 0
+    if live == 0 { session.item.preferredForwardBufferDuration = 300 }
     let language = String(cString: audio)
     if !language.isEmpty {
         let tags = language == "spa" ? ["es-ES", "es", "spa"] : language == "eng" ? ["en", "eng"] : [language]

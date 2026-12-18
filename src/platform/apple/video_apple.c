@@ -1,3 +1,4 @@
+#include "core/AppleBuffer.h"
 /* macOS, iOS and tvOS: libmpv draws each new video frame into a texture through its render API, on the drawing thread,
    in the app's own GL context (VideoToolbox decoding, its pictures handed to GL without copies). At the end of every
    frame the texture goes under what the app drew (video_frame_under, called by gfx_end): the video shows where the UI
@@ -499,7 +500,7 @@ static void start_load(const char *u, double at) {
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
-    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB,cache-pause-wait=" MP_REFILL_DEFAULT,
              bufAhead, bufAhead, buffer_mib());
   apply_fold_down();
   {

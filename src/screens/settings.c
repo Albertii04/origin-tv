@@ -1,3 +1,4 @@
+#include "core/AppleBuffer.h"
 /* Settings: one grid 1600 wide, the categories as plain rows on the left (grouped by task, Log out on its own at
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
@@ -1325,7 +1326,7 @@ static void build(void) {
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
         "Intro and recap: the button fills up and skips. Off, press it to skip", OO, 2, "false");
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
-        "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
+        "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, MP_BUFFER_SETTING);
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");

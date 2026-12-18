@@ -9,6 +9,8 @@ struct Playback: Identifiable {
   var isLive: Bool { film == nil }
   var film: Film?
   var episode = ""
+  var automatic = false
+  var minutes = 0
 }
 struct CompatibilityVideo: UIViewRepresentable {
   let view: PhoneSurface
@@ -164,58 +166,41 @@ struct CompatibilityVideo: UIViewRepresentable {
     reason = "Se agotó el tiempo de espera del torrent sin recibir el vídeo."
     return nil
   }
-  // Probe at most four sources at once. A local HTTP endpoint alone is not
-  // evidence that the peer has delivered a playable byte.
-  private func probe(_ c: Choice, episode: String) async -> URL? {
-    do {
-      guard let url = try await resolve(c, episode: episode) else { return nil }
-      guard !c.hash.isEmpty else { return url }
-      var test = URLRequest(url: url, timeoutInterval: 12)
-      test.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
-      let (bytes, response) = try await URLSession.shared.bytes(for: test)
-      guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-        reason = "El motor no pudo entregar el archivo solicitado."
-        return nil
+  // The C selector owns one set of engine lanes on the main actor, just like tvOS.
+  private static weak var selectorOwner: Session?
+  private func automaticChoice(_ choices: [Choice], _ request: Playback, _ lang: String) async -> Choice? {
+    guard !choices.isEmpty else { return nil }
+    if choices.contains(where: { !$0.hash.isEmpty }) { try? startEngine() }
+    let eligible = choices.filter { $0.hash.isEmpty || started }
+    guard !eligible.isEmpty else { return nil }
+    Self.selectorOwner = self
+    defer {
+      if Self.selectorOwner === self {
+        mp_selection_cancel()
+        Self.selectorOwner = nil
       }
-      var received = 0
-      for try await _ in bytes {
-        received += 1
-        if received >= 1024 { return url }
+    }
+    guard mp_selection_begin(Int32(eligible.count), request.episode, lang == "es" ? "spa" : "eng",
+      Int32(clamping: request.minutes), 0) != 0 else { return nil }
+    for (i,c) in eligible.enumerated() {
+      mp_selection_add(Int32(i), c.selectionURL, c.sourceName, c.sourceTitle, c.filename,
+        c.videoSize, c.cacheHint)
+    }
+    note = "Comprobando fuentes y pistas de audio…"
+    while !Task.isCancelled && Self.selectorOwner === self {
+      let result = Int(mp_selection_poll())
+      if result != -1 {
+        guard eligible.indices.contains(result) else {
+          reason = "No se ha encontrado una fuente disponible para el idioma elegido. Puedes elegir otra en la ficha."
+          return nil
+        }
+        let pick = eligible[result]
+        if !pick.hash.isEmpty { opened.insert(pick.hash) }
+        return pick
       }
-      reason = "La fuente no ha entregado suficientes datos de vídeo."
-    } catch is CancellationError { return nil } catch {
-      if !Task.isCancelled {
-        reason = "No se han recibido datos del vídeo. " + error.localizedDescription
-      }
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return nil }
     }
     return nil
-  }
-  private func best(_ candidates: [Choice], episode: String) async -> (Choice, URL)? {
-    if candidates.count == 1, let first = candidates.first {
-      guard let url = try? await resolve(first, episode: episode) else { return nil }
-      return (first, url)
-    }
-    return await withTaskGroup(of: (Int, URL?).self) { group in
-      for (i, c) in candidates.enumerated() {
-        group.addTask { [self] in (i, await self.probe(c, episode: episode)) }
-      }
-      var winner: (Int, URL)?
-      for await (index, url) in group {
-        if index == -1 { break }
-        guard let url else { continue }
-        if winner == nil {
-          group.addTask {
-            try? await Task.sleep(for: .milliseconds(850))
-            return (-1, nil)
-          }
-        }
-        if index < (winner?.0 ?? Int.max) { winner = (index, url) }
-        if index == 0 { break }
-      }
-      group.cancelAll()
-      if let winner { return (candidates[winner.0], winner.1) }
-      return nil
-    }
   }
   func openCompatibility(_ url: URL, _ resume: Double, _ lang: String, onDemand: Bool) {
     native?.pause()
@@ -279,28 +264,17 @@ struct CompatibilityVideo: UIViewRepresentable {
         return
       }
       let i = total - choices.count
-      var candidates = [Choice]()
-      var activeHashes = Set<String>()
-      for c in choices {
-        if candidates.count == 4 { break }
-        if c.hash.isEmpty || activeHashes.insert(c.hash).inserted { candidates.append(c) }
-      }
-      note = "Comprobando \(candidates.count) de \(choices.count) fuentes"
-      let selected = await best(candidates, episode: request.episode)
-      guard !Task.isCancelled else {
-        close()
-        return
-      }
-      guard let (c, url) = selected else {
-        let tried = Set(candidates.map(\.id))
-        choices.removeAll { tried.contains($0.id) }
-        close()
-        continue
+      let c: Choice
+      if request.automatic && !request.isLive {
+        guard let pick = await automaticChoice(choices, request, lang) else { break }
+        c = pick
+      } else {
+        c = choices[0]
       }
       choices.removeAll { $0.id == c.id }
-      for hash in opened.filter({ $0 != c.hash }) {
-        sbe_get().pointee.remove(hash)
-        opened.remove(hash)
+      guard let url = try? await resolve(c, episode: request.episode), !Task.isCancelled else {
+        close()
+        continue
       }
       let ext = formats[c.id] ?? url.pathExtension.lowercased()
       let compatible = !["mkv", "avi", "ts", "webm", "m2ts", "flv"].contains(ext)
@@ -309,6 +283,7 @@ struct CompatibilityVideo: UIViewRepresentable {
         let player = AVPlayer(url: url)
         native = player
         if let item = player.currentItem {
+          if !request.isLive { item.preferredForwardBufferDuration = Double(MP_BUFFER_SECONDS) }
           Task { await self.chooseLanguage(item, lang) }
         }
         if resume > 0 {

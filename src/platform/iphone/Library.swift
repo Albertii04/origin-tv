@@ -29,12 +29,20 @@ struct Shelf: Identifiable {
 struct Choice: Identifiable {
   var id: String { hash.isEmpty ? address : hash + String(index ?? -1) }
   let label, address, hash: String
+  let sourceName, sourceTitle, filename: String
+  let videoSize: Double
+  let cacheHint: Int32
   let index: Int?
   let trackers: [String]
   init(loopback: URL) {
     address = loopback.absoluteString
     hash = ""
     label = "Directo"
+    sourceName = ""
+    sourceTitle = "Directo"
+    filename = ""
+    videoSize = 0
+    cacheHint = -1
     index = nil
     trackers = []
   }
@@ -46,6 +54,12 @@ struct Choice: Identifiable {
         ? URL(string: address)?.scheme == "https"
         : hash.count == 40 && hash.allSatisfy({ $0.isHexDigit && $0.isASCII })
     else { return nil }
+    let hints = raw["behaviorHints"] as? Fields ?? [:]
+    sourceName = raw.str("name")
+    sourceTitle = raw["description"] as? String ?? raw.str("title")
+    filename = hints.str("filename")
+    videoSize = (hints["videoSize"] as? NSNumber)?.doubleValue ?? Double(hints.str("videoSize")) ?? 0
+    cacheHint = (hints["cached"] as? Bool).map { $0 ? 1 : 0 } ?? -1
     label = [raw.str("name"), raw.str("title"), raw.str("description")].filter { !$0.isEmpty }
       .joined(separator: " · ")
     index = raw["fileIdx"] as? Int
@@ -53,17 +67,16 @@ struct Choice: Identifiable {
       String($0.dropFirst(8))
     }
   }
-  func rank(_ lang: String) -> Int {
-    let v = label.lowercased()
-    let tags =
-      lang == "es"
-      ? ["castellano", "español", "spanish", "🇪🇸", " spa", "es-es"]
-      : ["english", "inglés", "🇺🇸", "🇬🇧", " eng"]
-    let language = tags.contains(where: v.contains) ? 100 : 0
-    let quality =
-      v.contains("4k") || v.contains("2160")
-      ? 40 : v.contains("1080") ? 30 : v.contains("720") ? 20 : 0
-    return language + quality + (hash.isEmpty ? 5 : 0)
+  var selectionURL: String {
+    guard !hash.isEmpty else { return address }
+    let file = index.flatMap { $0 >= 0 ? String($0) : nil } ?? ""
+    var url = "p2p://"+hash+"/"+file+"?"
+    for tracker in trackers {
+      guard let encoded = tracker.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+            url.utf8.count + encoded.utf8.count < 4090 else { continue }
+      url += "tr="+encoded+"&"
+    }
+    return url
   }
 }
 enum Service {
@@ -145,7 +158,7 @@ enum Service {
       var all = [Choice]()
       var seen = Set<String>()
       for await values in tasks { all += values }
-      return all.sorted { $0.rank(lang) > $1.rank(lang) }.filter { seen.insert($0.id).inserted }
+      return all.filter { seen.insert($0.id).inserted }
     }
   }
 }

@@ -1,3 +1,4 @@
+#include "core/AppleBuffer.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/p2p.h"
@@ -25,20 +26,6 @@
 #ifdef __linux__
 #include <sys/vfs.h>
 #endif
-
-/* the large public trackers that are still alive, on top of the addon's own */
-static const char *PUBLIC_TRACKERS[] = { "udp://tracker.opentrackr.org:1337/announce",
-                                         "udp://open.demonii.com:1337/announce",
-                                         "udp://open.stealth.si:80/announce",
-                                         "udp://tracker.torrent.eu.org:451/announce",
-                                         "udp://exodus.desync.com:6969/announce",
-                                         "udp://explodie.org:6969/announce",
-                                         "udp://tracker.dler.org:6969/announce",
-                                         "udp://opentracker.io:6969/announce",
-                                         "udp://tracker.tiny-vps.com:6969/announce",
-                                         "udp://tracker.theoks.net:6969/announce",
-                                         "https://tracker.tamersunion.org:443/announce",
-                                         "udp://tracker1.bt.moack.co.kr:80/announce" };
 
 /* The buffer is a window of the film around what plays (the engine frees what is far behind), kept where the TV
    has room: a USB drive the user turned on for it, else the app's flash partition, else /tmp (RAM on a TV), else
@@ -89,19 +76,7 @@ static Prof relocTo;
 static double relocAt, relocLook;
 static unsigned relocSerial;
 
-/* The active player and the bounded tvOS checks share the same magnet parser. */
-typedef struct {
-  int on;
-  char ih[41], magnet[4096];
-  int want;
-  uint32_t idx;
-  uint64_t size;
-  double t0;
-  P2pCb cb;
-  void *ud;
-  char status[256];
-  int stage;
-} Resolve;
+#include "core/Magnet.inc"
 static Resolve R;
 /* the active one, for stats, pacing and the reason line */
 static struct {
@@ -295,7 +270,12 @@ static long ram_free_now(const char *root) {
 static long want_window(double bps) {
   if (bps <= 0)
     bps = 1 * MB;
+#if SB_REMOTE_PAD
+  // Leave room for in-flight pieces while the decoder fills its own cache.
+  long w = (long)(bps * (MP_BUFFER_SECONDS + 40) / MB) + 32;
+#else
   long w = (long)(2.2 * bps * 40 / MB) + 32;
+#endif
   return w;
 }
 static long want_for(const Prof *P, double bps,
@@ -690,67 +670,6 @@ static void fail(const char *msg) {
   if (cb)
     cb(ud, NULL, msg, 0);
 }
-static int hexval(int c) {
-  return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
-}
-static int parse_magnet(Resolve *request, const char *url) {
-  if (strncmp(url, "p2p://", 6))
-    return 0;
-  /* p2p://<ih>/<idx>?tr=<encoded>&tr=... */
-  const char *p = url + 6;
-  int n = 0;
-  while (n < 40 && isxdigit((unsigned char)p[n])) {
-    request->ih[n] = (char)tolower((unsigned char)p[n]);
-    n++;
-  }
-  request->ih[n] = 0;
-  if (n != 40) {
-    return 0;
-  }
-  p += 40;
-  request->want = -1;
-  if (*p == '/') {
-    p++;
-    if (isdigit((unsigned char)*p)) {
-      long long w = strtoll(p, NULL, 10);
-      request->want = w > INT_MAX ? INT_MAX : (int)w; /* (a number past an int's range: no file, never another one) */
-    }
-  }
-  int m = snprintf(request->magnet, sizeof request->magnet, "magnet:?xt=urn:btih:%s", request->ih);
-  const char *q = strchr(url, '?');
-  while (q && (q = strstr(q, "tr=")) &&
-         m < (int)sizeof request->magnet - 600) { /* the addon's own trackers first (already encoded) */
-    q += 3;
-    const char *e = strchr(q, '&');
-    int l = e ? (int)(e - q) : (int)strlen(q);
-    char dec[512];
-    int k = 0;
-    for (int i = 0; i < l && k < 511; i++) {
-      if (q[i] == '%' && i + 2 < l) {
-        dec[k++] = (char)(hexval(q[i + 1]) * 16 + hexval(q[i + 2]));
-        i += 2;
-      } else
-        dec[k++] = q[i];
-    }
-    dec[k] = 0;
-    if (!strncmp(dec, "udp://", 6) || !strncmp(dec, "http://", 7) || !strncmp(dec, "https://", 8) ||
-        !strncmp(dec, "ws", 2))
-      m += snprintf(request->magnet + m, sizeof request->magnet - m, "&tr=%.*s", l, q);
-    q = e;
-  }
-  for (unsigned i = 0; i < sizeof PUBLIC_TRACKERS / sizeof *PUBLIC_TRACKERS && m < (int)sizeof request->magnet - 200;
-       i++) { /* then the public ones, encoded */
-    m += snprintf(request->magnet + m, sizeof request->magnet - m, "&tr=");
-    for (const char *s = PUBLIC_TRACKERS[i]; *s && m < (int)sizeof request->magnet - 4; s++) {
-      if (isalnum((unsigned char)*s) || *s == '.' || *s == '-' || *s == '_')
-        request->magnet[m++] = *s;
-      else
-        m += snprintf(request->magnet + m, sizeof request->magnet - m, "%%%02X", (unsigned char)*s);
-    }
-    request->magnet[m] = 0;
-  }
-  return 1;
-}
 void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   memset(&R, 0, sizeof R);
   R.cb = cb;
@@ -782,104 +701,7 @@ const char *p2p_status(void) {
   return R.on ? R.status : "";
 }
 
-static int is_video(const char *n) {
-  const char *d = strrchr(n, '.');
-  if (!d)
-    return 0;
-  static const char *ext[] = { ".mp4", ".mkv", ".avi", ".ts", ".m4v", ".webm", ".mov" };
-  for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++)
-    if (!strcasecmp(d, ext[i]))
-      return 1;
-  return 0;
-}
-/* the requested file when it is a video, else the largest video, else the largest file */
-static int pick_file(const sbe_file *f, int n, int want) {
-  if (want >= 0 && want < n && is_video(f[want].path))
-    return want;
-  if (want >= 0) {
-    int nv = 0;
-    for (int i = 0; i < n; i++)
-      nv += is_video(f[i].path);
-    if (nv > 1)
-      return -1;
-  } /* a pack without the file asked for: never another episode in its place */
-  int best = -1;
-  uint64_t mx = 0;
-  for (int i = 0; i < n; i++)
-    if (is_video(f[i].path) && f[i].size > mx) {
-      mx = f[i].size;
-      best = i;
-    }
-  if (best >= 0)
-    return best;
-  best = 0;
-  mx = 0;
-  for (int i = 0; i < n; i++)
-    if (f[i].size > mx) {
-      mx = f[i].size;
-      best = i;
-    }
-  return best;
-}
-#if SB_REMOTE_PAD
-#include "platform/tvos/Probe.h"
-static Resolve probes[MP_PROBES];
-
-int mp_probe_open(int slot, const char *url) {
-  Resolve *r = &probes[slot];
-  memset(r, 0, sizeof *r);
-  if (!parse_magnet(r, url) || ensure_engine())
-    return 0;
-  idleSince = 0;
-  r->on = 1;
-  return 1;
-}
-void mp_probe_close(int slot, int keep) {
-  Resolve *r = &probes[slot];
-  mp_sample_cancel(slot);
-  if (r->on && r->stage && !keep && E && ENG() == ENG_ON)
-    E->remove(r->ih);
-  r->on = 0;
-  idleSince = now_s();
-}
-int mp_probe_poll(int slot, const char *primary, const char *fallback) {
-  Resolve *r = &probes[slot];
-  if (!r->on || ENG() == ENG_FAILED)
-    return MP_UNAVAILABLE;
-  if (ENG() == ENG_OFF && ensure_engine())
-    return MP_UNAVAILABLE;
-  if (ENG() != ENG_ON || relocating)
-    return MP_WAIT;
-  if (!r->stage) {
-    if (E->open(r->magnet, r->ih))
-      return MP_UNAVAILABLE;
-    r->stage = 1;
-  }
-  if (r->stage == 1) {
-    static sbe_file files[512];
-    int n = E->files(r->ih, files, 512);
-    if (n == -1)
-      return MP_WAIT;
-    if (n <= 0)
-      return MP_UNAVAILABLE;
-    int idx = pick_file(files, n > 512 ? 512 : n, r->want);
-    if (idx < 0 || !is_video(files[idx].path))
-      return MP_UNAVAILABLE;
-    r->idx = (unsigned)idx;
-    r->stage = 2;
-  }
-  if (r->stage == 2) {
-    char local[600];
-    int ready = E->stream(r->ih, r->idx, local, sizeof local);
-    if (ready <= 0)
-      return ready < 0 ? MP_UNAVAILABLE : MP_WAIT;
-    mp_sample_start(slot, local, primary, fallback);
-    r->stage = 3;
-  }
-  return mp_sample_result(slot);
-}
-#endif
-
+#include "core/StreamProbes.inc"
 static void fmt_rate(double b, char *o, size_t n) {
   char v[16];
   if (b >= 1e6) {

@@ -1,3 +1,4 @@
+#include "core/AppleBuffer.h"
 #if SB_REMOTE_PAD
 #include "platform/tvos/NativeScene.h"
 #endif
@@ -622,7 +623,11 @@ static struct {
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
 static void pl_buffer(void) {
+  #if SB_REMOTE_PAD
+  video_buffer_ahead(P.isTrailer || !strcmp(P.type, "tv") ? 0 : atoi(store_get("bufferAhead", MP_BUFFER_DEFAULT)));
+#else
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#endif
 }
 static void pl_load(const char *u) {
   pl_buffer();

@@ -2130,7 +2130,9 @@ static void speed_landed(int ok, double mbps) {
    BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other quick addons are still
    heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not known), waits
    exactly as above: the 12 s and 30 s limits do not move. */
-#define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
+#endif // platform discovery and settings
+#if !defined(SB_BEST_PURE) || defined(MP_PHONE_SELECTOR)
+#define BEST_EARLY_GRACE 1.5
 static unsigned long long skipped[24];
 #if SB_REMOTE_PAD
 static double skipUntil[24];
@@ -2417,6 +2419,8 @@ static void decide(int force) {
   if (cb)
     cb(&pick, &r, ud);
 }
+#endif
+#ifndef SB_BEST_PURE
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     g->n = best_hide_filter(g->items, g->n, NULL); /* a source in another audio language is never a candidate */

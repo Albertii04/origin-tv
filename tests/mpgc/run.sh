@@ -16,3 +16,5 @@ xcrun clang -Wall -Werror -Isrc/platform/tvos tests/mpgc/views.c -o build/view-t
 build/view-test
 xcrun clang -fobjc-arc -fblocks -framework Foundation -lz -Isrc/platform/tvos tests/mpgc/data.m src/platform/tvos/MPGCData.m -o build/guide-test
 build/guide-test "$@"
+xcrun clang -DSB_REMOTE_PAD=1 -Isrc -Ithird_party/cjson -Wl,-dead_strip tests/mpgc/selector.c src/platform/iphone/Selector.c src/core/subs_lang.c -o build/mpgc-selector
+build/mpgc-selector

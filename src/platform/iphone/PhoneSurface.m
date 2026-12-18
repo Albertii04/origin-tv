@@ -1,3 +1,4 @@
+#include "core/AppleBuffer.h"
 #import "Bridge.h"
 #import "../tvos/LaunchMark.h"
 
@@ -109,11 +110,12 @@ static void *phoneGLProc(void *ctx, const char *name) {
     if (self.onDemand) {
         mpv_set_option_string(_player,"cache","yes");
         mpv_set_option_string(_player,"demuxer-seekable-cache","yes");
-        mpv_set_option_string(_player,"demuxer-readahead-secs","20");
-        mpv_set_option_string(_player,"cache-secs","20");
-        mpv_set_option_string(_player,"cache-pause-wait","2");
+        mpv_set_option_string(_player,"demuxer-readahead-secs",MP_BUFFER_DEFAULT);
+        mpv_set_option_string(_player,"cache-secs",MP_BUFFER_DEFAULT);
+        mpv_set_option_string(_player,"cache-pause-wait",MP_REFILL_DEFAULT);
     }
-    mpv_set_option_string(_player,"demuxer-max-bytes","50331648");
+    uint64_t cap = MIN(NSProcessInfo.processInfo.physicalMemory / 8, 512ULL << 20);
+    mpv_set_option_string(_player,"demuxer-max-bytes",self.onDemand ? @(cap).stringValue.UTF8String : "50331648");
     if (seconds > 0) mpv_set_option_string(_player,"start",@(seconds).stringValue.UTF8String);
     mpv_render_param p[]={{MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_SW},{0}};
     if (mpv_initialize(_player)<0 || ((!self.onDemand || ![self prepareGPU]) && mpv_render_context_create(&_renderer,_player,p)<0)) {

@@ -17,3 +17,5 @@ UIImage * _Nullable MPPhoneBadge(NSString * _Nonnull code);
 
 @interface MPLaunchHost : UIView
 @end
+#include "Selector.h"
+#include "core/AppleBuffer.h"

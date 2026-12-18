@@ -4,8 +4,8 @@ import Foundation
     static func main() async {
         let local = Choice(["name":"Castellano 1080p", "url":"https://example.org/movie.mp4"])!
         let english = Choice(["name":"English 4K", "infoHash":String(repeating:"0",count:40)])!
-        assert(local.rank("es") > english.rank("es"))
-        assert(local.rank("en") < english.rank("en"))
+        assert(local.selectionURL == local.address)
+        assert(english.selectionURL == "p2p://" + english.hash + "/?")
         assert(Choice(["externalUrl":"https://example.org"]) == nil)
         assert(Choice(["infoHash":"bad"]) == nil)
         assert(Film(["_id":"tt1", "name":"Test"])?.id=="tt1")

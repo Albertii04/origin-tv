@@ -335,7 +335,7 @@ struct Detail: View {
           ).foregroundStyle(.secondary)
           HStack {
             Button {
-              if automatic { open(choices) } else { sourcePicker = true }
+              if automatic { open(choices, automatic: true) } else { sourcePicker = true }
             } label: {
               Label(
                 UserDefaults.standard.double(forKey: library.account + episode + ".time") > 0
@@ -438,7 +438,7 @@ struct Detail: View {
         if playNext {
           playNext = false
           if !values.isEmpty {
-            if automatic { open(values) } else { sourcePicker = true }
+            if automatic { open(values, automatic: true) } else { sourcePicker = true }
           }
         }
       }
@@ -452,8 +452,9 @@ struct Detail: View {
       Watch(request: request, next: nextVideo == nil ? nil : { advance = true })
     }
   }
-  func open(_ options: [Choice]) {
-    watch = Playback(name: film.name, choices: options, film: film, episode: episode)
+  func open(_ options: [Choice], automatic: Bool = false) {
+    let minutes = Int(meta.str("runtime").prefix(while: { $0.isNumber })) ?? 0
+    watch = Playback(name: film.name, choices: options, film: film, episode: episode, automatic: automatic, minutes: minutes)
   }
 }
 struct Account: View {

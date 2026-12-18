@@ -5,6 +5,14 @@
   classes = {
   };
   objects = {
+    AAAAAAAAAAAAAAAAAAAAAAA3 = {isa = PBXFileReference; path = "src/core/subs_lang.c"; sourceTree = "SOURCE_ROOT"; lastKnownFileType = "sourcecode.c.c"; };
+    BBBBBBBBBBBBBBBBBBBBBBB3 = {isa = PBXBuildFile; fileRef = "AAAAAAAAAAAAAAAAAAAAAAA3"; settings = {COMPILER_FLAGS = "-DSB_REMOTE_PAD=1"; }; };
+    AAAAAAAAAAAAAAAAAAAAAAA2 = {isa = PBXFileReference; path = "src/core/mkvsubs.c"; sourceTree = "SOURCE_ROOT"; lastKnownFileType = "sourcecode.c.c"; };
+    BBBBBBBBBBBBBBBBBBBBBBB2 = {isa = PBXBuildFile; fileRef = "AAAAAAAAAAAAAAAAAAAAAAA2"; settings = {COMPILER_FLAGS = "-DSB_REMOTE_PAD=1"; }; };
+    AAAAAAAAAAAAAAAAAAAAAAA1 = {isa = PBXFileReference; path = "src/platform/tvos/Probe.m"; sourceTree = "SOURCE_ROOT"; lastKnownFileType = "sourcecode.c.objc"; };
+    BBBBBBBBBBBBBBBBBBBBBBB1 = {isa = PBXBuildFile; fileRef = "AAAAAAAAAAAAAAAAAAAAAAA1"; settings = {COMPILER_FLAGS = "-DSB_REMOTE_PAD=1"; }; };
+    AAAAAAAAAAAAAAAAAAAAAAA0 = {isa = PBXFileReference; path = "src/platform/iphone/Selector.c"; sourceTree = "SOURCE_ROOT"; lastKnownFileType = "sourcecode.c.c"; };
+    BBBBBBBBBBBBBBBBBBBBBBB0 = {isa = PBXBuildFile; fileRef = "AAAAAAAAAAAAAAAAAAAAAAA0"; settings = {COMPILER_FLAGS = "-DSB_REMOTE_PAD=1"; }; };
     000000000000000000000001 = {
       isa = "PBXFileReference";
       path = "src/platform/tvos/ChannelArt.swift";
@@ -140,7 +148,7 @@
     00000000000000000000001B = {
       isa = "PBXSourcesBuildPhase";
       buildActionMask = "2147483647";
-      files = ("00000000000000000000000F", "000000000000000000000010", "000000000000000000000011", "000000000000000000000012", "000000000000000000000013", "000000000000000000000014", "000000000000000000000015", "000000000000000000000016", "000000000000000000000017", "000000000000000000000018", "000000000000000000000019", "00000000000000000000001A");
+      files = ("00000000000000000000000F", "BBBBBBBBBBBBBBBBBBBBBBB3", "BBBBBBBBBBBBBBBBBBBBBBB2", "BBBBBBBBBBBBBBBBBBBBBBB1", "BBBBBBBBBBBBBBBBBBBBBBB0", "000000000000000000000010", "000000000000000000000011", "000000000000000000000012", "000000000000000000000013", "000000000000000000000014", "000000000000000000000015", "000000000000000000000016", "000000000000000000000017", "000000000000000000000018", "000000000000000000000019", "00000000000000000000001A");
       runOnlyForDeploymentPostprocessing = "0";
     };
     00000000000000000000001C = {
@@ -435,14 +443,15 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.31.0";
-        CURRENT_PROJECT_VERSION = "431";
+        MARKETING_VERSION = "4.32.0";
+        CURRENT_PROJECT_VERSION = "432";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
         SWIFT_OBJC_BRIDGING_HEADER = "src/platform/iphone/Bridge.h";
         CLANG_ENABLE_OBJC_ARC = "YES";
-        HEADER_SEARCH_PATHS = "$(SRCROOT)/build/apple/ibuild/tvos/include";
+        HEADER_SEARCH_PATHS = ("$(SRCROOT)/build/apple/ibuild/tvos/include", "$(SRCROOT)/src", "$(SRCROOT)/third_party/cjson");
+        DEAD_CODE_STRIPPING = YES;
         LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/apple/phone", "$(SRCROOT)/build/apple/phone/mpv");
         OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration -framework GLKit -framework OpenGLES";
         LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
@@ -462,14 +471,15 @@
         TARGETED_DEVICE_FAMILY = "1";
         PRODUCT_BUNDLE_IDENTIFIER = "tv.mpgc.iphone";
         PRODUCT_NAME = "MPGCTV";
-        MARKETING_VERSION = "4.31.0";
-        CURRENT_PROJECT_VERSION = "431";
+        MARKETING_VERSION = "4.32.0";
+        CURRENT_PROJECT_VERSION = "432";
         INFOPLIST_FILE = "packaging/iphone/Info.plist";
         CODE_SIGN_STYLE = "Automatic";
         SWIFT_VERSION = "5.0";
         SWIFT_OBJC_BRIDGING_HEADER = "src/platform/iphone/Bridge.h";
         CLANG_ENABLE_OBJC_ARC = "YES";
-        HEADER_SEARCH_PATHS = "$(SRCROOT)/build/apple/ibuild/tvos/include";
+        HEADER_SEARCH_PATHS = ("$(SRCROOT)/build/apple/ibuild/tvos/include", "$(SRCROOT)/src", "$(SRCROOT)/third_party/cjson");
+        DEAD_CODE_STRIPPING = YES;
         LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/apple/phone", "$(SRCROOT)/build/apple/phone/mpv");
         OTHER_LDFLAGS = "-lmpv -lsbengine -lace_engine -lz -lc++ -framework Security -framework SystemConfiguration -framework GLKit -framework OpenGLES";
         LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";

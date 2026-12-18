@@ -3199,13 +3199,7 @@ static int ci_has(const char *s, const char *w) {
       return 1;
   return 0;
 }
-int sb_stream_is_limit(const Stream *s) {
-  const char *f[] = { s->name, s->title, s->filename };
-  for (int i = 0; i < 3; i++)
-    if (ci_has(f[i], "rate-limit") || ci_has(f[i], "rate limit") || ci_has(f[i], "too many requests"))
-      return 1;
-  return 0;
-}
+#include "core/StreamLimit.inc"
 typedef struct {
   unsigned tok;
   int pending, total, cancelled, count;
